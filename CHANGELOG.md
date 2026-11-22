@@ -2,7 +2,12 @@
 
 All notable changes to TeeBox are documented here.
 
-## Unreleased
+## 1.46.0
+
+**462 TeeBox tests (plus 79 admin UI script tests) green. Packaged with propertee2 0.47.0 at
+`53b0c2cf19f6`.**
+
+Admin UI and script editor improvements. The embedded engine is unchanged (propertee2 0.47.0).
 
 - **The scripts page has a search box.** It shows the scripts whose Script ID or Alias contains the
   text, ignoring case — registered and deleted alike, with the headings counting what is shown.
