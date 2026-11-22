@@ -32,7 +32,7 @@ final class ScriptInputsRenderer {
             html.append("<div id='input-fields' class='table-wrap'></div>")
                 .append("<div class='form-row-inline'><button type='button' id='input-add'>Add parameter</button>");
             if (version != null) {
-                html.append("<button type='submit' form='version-source-form' data-inputs-save style='margin-left:auto;' name='version' value='")
+                html.append("<button type='submit' form='version-source-form' data-inputs-save data-save-in-place style='margin-left:auto;' name='version' value='")
                     .append(escape(version)).append("' formaction='/admin/scripts/inputs/")
                     .append(escape(script.scriptId)).append("' title='Save these inputs to version ").append(escape(version))
                     .append(" without changing its source. Save and Save as new version also save them.'>Save inputs</button>");

@@ -1053,6 +1053,22 @@ public class DebugSessionTest {
                 editorAt >= 0 && editorAt < workbenchAt);
             Assert.assertTrue("Output and Variables are not vertically split",
                 workbenchAt < outputAt && outputAt < variablesAt);
+            // The bar between them shares the width (debug-split.js).
+            int splitterAt = consolePage.indexOf("<div id='dbg-splitter' class='dbg-splitter' role='separator' tabindex='0'");
+            Assert.assertTrue("the Output / Debug State bar is not between the panes",
+                outputAt < splitterAt && splitterAt < variablesAt);
+            Assert.assertTrue("the workbench has no id for the bar script",
+                consolePage.contains("<div class='dbg-workbench' id='dbg-workbench'>"));
+            Assert.assertTrue("the bar script is not on the page",
+                consolePage.contains("var KEY = 'teebox-debug-split';"));
+            Assert.assertTrue("the columns do not follow the bar",
+                consolePage.contains("grid-template-columns:minmax(240px,var(--dbg-output-share,2fr)) 6px minmax(280px,var(--dbg-state-share,1fr));"));
+            // Locals / Globals / Function Returns names stay on one line.
+            Assert.assertTrue("variable names are not marked",
+                consolePage.contains("<tr><td class='mono dbg-var-name'>\"+esc(keys[i])")
+                    && consolePage.contains("<tr><td class='mono dbg-var-name'>(return) "));
+            Assert.assertTrue("variable names still wrap",
+                consolePage.contains(".dbg-var-section td.dbg-var-name{white-space:nowrap;}"));
             Assert.assertTrue("debug toolbar is not above Output",
                 outputAt < consolePage.indexOf("id='dbg-btn-continue'")
                     && consolePage.indexOf("id='dbg-btn-stepOut'")

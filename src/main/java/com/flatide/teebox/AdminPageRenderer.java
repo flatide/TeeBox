@@ -44,6 +44,9 @@ public class AdminPageRenderer {
     private static final String EDITOR_CSS = loadResource("/propertee-editor.css");
     private static final String EDITOR_JS = loadResource("/propertee-editor.js");
     private static final String INPUTS_JS = loadResource("/script-inputs.js");
+    private static final String SCRIPTS_SEARCH_JS = loadResource("/scripts-search.js");
+    private static final String SCRIPT_SAVE_JS = loadResource("/script-save.js");
+    private static final String DEBUG_SPLIT_JS = loadResource("/debug-split.js");
     /** The propertee-js browser bundle, copied verbatim from ../propertee-js/docs/dist/ — provides
      *  the client-side checkScript (syntax + builtin lint) used by the editor pre-check. Inlined
      *  (TeeBox serves no static files) and emitted only on the script detail page. Refresh the
@@ -375,7 +378,7 @@ public class AdminPageRenderer {
                 sb.append(" <span class='dim'>[archived]</span>");
             }
             sb.append("</td>");
-            sb.append("<td class='mono'>").append(escape(run.scriptId != null ? run.scriptId : "")).append(run.version != null ? " <span class='dim'>@" + escape(run.version) + "</span>" : "");
+            sb.append("<td class='mono'>").append(scriptLink(run.scriptId, run.version)).append(run.version != null ? " <span class='dim'>@" + escape(run.version) + "</span>" : "");
             if (run.immediate) {
                 sb.append(" <span class='tag' title='Instant run (immediate script — bypasses the global queue)'>instant</span>");
             }
@@ -784,7 +787,7 @@ public class AdminPageRenderer {
         }
         sb.append("</div>");
         sb.append("<div class='detail-grid'>");
-        sb.append("<div class='detail-item'><div class='detail-label'>Script</div><div class='detail-value'><code>").append(escape(run.scriptId != null ? run.scriptId : "")).append(run.version != null ? "@" + escape(run.version) : "").append("</code></div></div>");
+        sb.append("<div class='detail-item'><div class='detail-label'>Script</div><div class='detail-value'><code>").append(scriptLink(run.scriptId, run.version)).append(run.version != null ? "@" + escape(run.version) : "").append("</code></div></div>");
         List<String> taskStatuses = new ArrayList<String>();
         for (TaskInfo task : tasks) {
             taskStatuses.add(task.status);
@@ -1117,8 +1120,9 @@ public class AdminPageRenderer {
         sb.append("aria-label='Debug execution source'>")
           .append(escape(session.sourceCode)).append("</textarea>");
         // Match the ProperTee playground's editor -> Output flow. The right-hand Variables pane
-        // shares the same workbench so frame inspection never pushes program output off-screen.
-        sb.append("<div class='dbg-workbench'>");
+        // shares the same workbench so frame inspection never pushes program output off-screen;
+        // the bar between them (debug-split.js) shares the width between the two.
+        sb.append("<div class='dbg-workbench' id='dbg-workbench'>");
         sb.append("<section class='dbg-pane dbg-output-pane' aria-label='Debug output'>");
         sb.append("<div class='dbg-pane-header dbg-output-header'>");
         sb.append("<span class='dbg-pane-title'>Output</span>");
@@ -1136,6 +1140,9 @@ public class AdminPageRenderer {
         sb.append("aria-label='Evaluate in paused scope'>");
         sb.append("<button class='btn btn-sm' onclick='dbgEval()'>Evaluate</button></div>");
         sb.append("</section>");
+        sb.append("<div id='dbg-splitter' class='dbg-splitter' role='separator' tabindex='0' aria-orientation='vertical' ");
+        sb.append("aria-valuemin='0' aria-valuemax='100' aria-label='Resize Output and Debug State' ");
+        sb.append("title='Drag to resize Output and Debug State; double-click to reset'></div>");
         sb.append("<section class='dbg-pane dbg-vars-pane' aria-label='Debug variables'>");
         sb.append("<div class='dbg-pane-header'><span class='dbg-pane-title'>Debug State</span>");
         sb.append("<span id='dbg-state-context' class='dim mono'></span></div>");
@@ -1249,7 +1256,7 @@ public class AdminPageRenderer {
         sb.append("function varsTable(obj){var keys=Object.keys(obj||{});");
         sb.append("if(!keys.length)return \"<p class='empty'>none</p>\";");
         sb.append("var h=\"<table class='data-table'><tbody>\";");
-        sb.append("for(var i=0;i<keys.length;i++){h+=\"<tr><td class='mono'>\"+esc(keys[i])+\"</td><td class='mono'>\"+esc(obj[keys[i]])+\"</td></tr>\";}");
+        sb.append("for(var i=0;i<keys.length;i++){h+=\"<tr><td class='mono dbg-var-name'>\"+esc(keys[i])+\"</td><td class='mono'>\"+esc(obj[keys[i]])+\"</td></tr>\";}");
         sb.append("return h+'</tbody></table>';}");
         sb.append("function workersTable(rows){rows=rows||[];if(!rows.length)return \"<p class='empty'>none</p>\";");
         sb.append("var h=\"<table class='data-table dbg-workers-table'><thead><tr><th>Thread</th><th>Key</th><th>State</th></tr></thead><tbody>\";");
@@ -1257,7 +1264,7 @@ public class AdminPageRenderer {
         sb.append("var state=w.paused?'PAUSED':(w.state||'\\u2014');h+=\"<tr\"+(w.paused?\" class='dbg-worker-current'\":\"\")+\"><td class='mono'>\"+esc(label)+\"</td><td class='mono'>\"+esc(w.resultKeyName||'\\u2014')+\"</td><td>\"+esc(state)+\"</td></tr>\";}");
         sb.append("return h+'</tbody></table>';}");
         sb.append("function returnsTable(rows){var h=\"<table class='data-table'><tbody>\";");
-        sb.append("for(var i=0;i<rows.length;i++){h+=\"<tr><td class='mono'>(return) \"+esc(rows[i].function)+\"</td><td class='mono'>\"+esc(rows[i].value)+\"</td></tr>\";}");
+        sb.append("for(var i=0;i<rows.length;i++){h+=\"<tr><td class='mono dbg-var-name'>(return) \"+esc(rows[i].function)+\"</td><td class='mono'>\"+esc(rows[i].value)+\"</td></tr>\";}");
         sb.append("return h+'</tbody></table>';}");
         sb.append("function stackTable(p){var rows=p.callStack||[];");
         sb.append("var h=\"<table class='data-table'><thead><tr><th>Function</th><th>Source</th><th>Line</th></tr></thead><tbody>\";");
@@ -1308,6 +1315,7 @@ public class AdminPageRenderer {
         sb.append("pollTimer=setInterval(refresh,1000);refresh();");
         sb.append("})();");
         sb.append("</script>");
+        sb.append("<script>").append(DEBUG_SPLIT_JS).append("</script>");
         sb.append(pageEnd());
         return sb.toString();
     }
@@ -1449,7 +1457,9 @@ public class AdminPageRenderer {
         return sb.toString();
     }
 
-    public String renderScriptsPage() {
+    /** The scripts list; {@code query} (from {@code ?q=}) is put back into the search box, and the
+     *  page's script (scripts-search.js) filters the rows by it. */
+    public String renderScriptsPage(String query) {
         List<ScriptInfo> allScripts = runManager.listScripts(true);
         List<ScriptInfo> scripts = new ArrayList<ScriptInfo>();
         List<ScriptInfo> deletedScripts = new ArrayList<ScriptInfo>();
@@ -1462,19 +1472,29 @@ public class AdminPageRenderer {
         sb.append(renderTopNav("scripts"));
 
         sb.append("<div class='card'>");
-        sb.append("<div class='card-header'><h2>Registered Scripts (").append(scripts.size()).append(")</h2>");
+        sb.append("<div class='card-header'><h2>Registered Scripts <span id='scripts-count'>(").append(scripts.size()).append(")</span></h2>");
         if (!isReadOnly() && !isMonitor()) {
             sb.append("<div class='card-actions'><button class='btn btn-sm' onclick='document.getElementById(\"register-modal\").style.display=\"flex\"'>Register Script</button></div>");
         }
         sb.append("</div>");
+        boolean searchable = !allScripts.isEmpty();
+        if (searchable) {
+            // Double-quoted value: escape() covers double quotes, not single ones.
+            sb.append("<div class='filter-bar'>");
+            sb.append("<input type='text' id='scripts-search' placeholder='Search script ID / alias' ");
+            sb.append("aria-label='Search scripts by script ID or alias' autocomplete='off' ");
+            sb.append("value=\"").append(escape(query != null ? query : "")).append("\" ");
+            sb.append("style='flex:1;min-width:180px;padding:6px 10px;border:1px solid #cbd5e1;border-radius:6px;font-size:13px;'/>");
+            sb.append("</div>");
+        }
         if (scripts.isEmpty()) {
             sb.append("<p class='empty'>No scripts registered</p>");
         } else {
             sb.append("<div class='table-wrap'><table><thead><tr>");
             sb.append("<th>Script ID</th><th>Alias</th><th>Owner</th><th>Active Version</th><th>Versions</th><th>Created</th><th>Updated</th><th></th>");
-            sb.append("</tr></thead><tbody>");
+            sb.append("</tr></thead><tbody id='scripts-rows'>");
             for (ScriptInfo script : scripts) {
-                sb.append("<tr>");
+                sb.append(searchableRowStart(script));
                 sb.append("<td><a href='/admin/scripts/").append(urlPath(script.scriptId)).append("' class='mono'>").append(escape(script.scriptId)).append("</a>");
                 // immediate is a script-level setting, so the tag sits on the script id (shown even
                 // when no version is active yet — the setting applies as soon as one is).
@@ -1506,19 +1526,20 @@ public class AdminPageRenderer {
                 sb.append("</tr>");
             }
             sb.append("</tbody></table></div>");
+            sb.append("<p class='empty' id='scripts-no-match' style='display:none'>No matching scripts</p>");
         }
         sb.append("</div>");
 
         // Deleted scripts section
         if (!deletedScripts.isEmpty()) {
-            sb.append("<div class='card'>");
-            sb.append("<div class='card-header'><h2>Deleted Scripts (").append(deletedScripts.size()).append(")</h2>");
+            sb.append("<div class='card' id='deleted-scripts-card'>");
+            sb.append("<div class='card-header'><h2>Deleted Scripts <span id='deleted-scripts-count'>(").append(deletedScripts.size()).append(")</span></h2>");
             sb.append("<span class='dim' style='font-size:12px;'>Scheduled for permanent removal</span></div>");
             sb.append("<div class='table-wrap'><table><thead><tr>");
             sb.append("<th>Script ID</th><th>Alias</th><th>Owner</th><th>Deleted At</th><th></th>");
-            sb.append("</tr></thead><tbody>");
+            sb.append("</tr></thead><tbody id='deleted-scripts-rows'>");
             for (ScriptInfo script : deletedScripts) {
-                sb.append("<tr>");
+                sb.append(searchableRowStart(script));
                 sb.append("<td><span class='mono dim'>").append(escape(script.scriptId)).append("</span></td>");
                 sb.append("<td>").append(script.alias != null
                     ? escape(script.alias) : "<span class='dim'>&mdash;</span>").append("</td>");
@@ -1535,6 +1556,9 @@ public class AdminPageRenderer {
                 sb.append("</tr>");
             }
             sb.append("</tbody></table></div></div>");
+        }
+        if (searchable) {
+            sb.append("<script>").append(SCRIPTS_SEARCH_JS).append("</script>");
         }
 
         // Register Script modal
@@ -1561,6 +1585,54 @@ public class AdminPageRenderer {
 
         sb.append(pageEnd());
         return sb.toString();
+    }
+
+    /** A scripts-list row with what the search matches on: the script ID and the alias
+     *  (double-quoted values — escape() covers double quotes, not single ones). */
+    private String searchableRowStart(ScriptInfo script) {
+        StringBuilder row = new StringBuilder("<tr data-script-id=\"").append(escape(script.scriptId)).append("\"");
+        if (script.alias != null) {
+            row.append(" data-alias=\"").append(escape(script.alias)).append("\"");
+        }
+        return row.append(">").toString();
+    }
+
+    /** A run's script, linked to the script page with the run's version open in the editor (a
+     *  version deleted since then opens the page's default one). */
+    private String scriptLink(String scriptId, String version) {
+        if (scriptId == null) {
+            return "";
+        }
+        StringBuilder link = new StringBuilder("<a href='/admin/scripts/").append(urlPath(scriptId));
+        if (version != null) {
+            link.append("?version=").append(urlParam(version));
+        }
+        return link.append("'>").append(escape(scriptId)).append("</a>").toString();
+    }
+
+    /** The first 12 characters of a SHA-256, as the Versions table shows it. */
+    private static String shortSha(String sha256) {
+        if (sha256 == null) {
+            return "";
+        }
+        return sha256.length() > 12 ? sha256.substring(0, 12) + "..." : sha256;
+    }
+
+    /** The answer to an in-place save (script-save.js): the saved version's description and SHA-256
+     *  as its Versions row shows them, and the script's Updated time. */
+    public java.util.Map<String, Object> savedVersion(ScriptInfo script, String version) {
+        java.util.Map<String, Object> result = new java.util.LinkedHashMap<String, Object>();
+        result.put("ok", Boolean.TRUE);
+        result.put("scriptId", script.scriptId);
+        result.put("version", version);
+        for (ScriptVersionInfo info : script.versions) {
+            if (info.version.equals(version)) {
+                result.put("description", info.description != null ? info.description : "");
+                result.put("sha256Short", shortSha(info.sha256));
+            }
+        }
+        result.put("updated", formatTime(script.updatedAt));
+        return result;
     }
 
     public String renderScriptPage(String scriptId) {
@@ -1618,7 +1690,7 @@ public class AdminPageRenderer {
         sb.append("</div></div>");
         sb.append("<div class='detail-item'><div class='detail-label'>Owner</div><div class='detail-value dim'>").append(ownerLabel(script.owner)).append("</div></div>");
         sb.append("<div class='detail-item'><div class='detail-label'>Created</div><div class='detail-value dim'>").append(escape(formatTime(script.createdAt))).append("</div></div>");
-        sb.append("<div class='detail-item'><div class='detail-label'>Updated</div><div class='detail-value dim'>").append(escape(formatTime(script.updatedAt))).append("</div></div>");
+        sb.append("<div class='detail-item'><div class='detail-label'>Updated</div><div class='detail-value dim' id='script-updated'>").append(escape(formatTime(script.updatedAt))).append("</div></div>");
         sb.append("<div class='detail-item'><div class='detail-label'>Total Versions</div><div class='detail-value'>").append(script.versions.size()).append("</div></div>");
         sb.append("<div class='detail-item'><div class='detail-label'>Script Concurrency Limit</div><div class='detail-value'>").append(script.maxConcurrentRuns > 0 ? script.maxConcurrentRuns : "<span class='dim'>unlimited</span>").append("</div></div>");
         sb.append("<div class='detail-item'><div class='detail-label'>Immediate</div><div class='detail-value'>").append(script.immediate ? statusBadge("YES") + " <span class='dim'>(bypass global queue)</span>" : "<span class='dim'>no</span>").append("</div></div>");
@@ -1682,7 +1754,9 @@ public class AdminPageRenderer {
             if (canModify(script)) sb.append("<th>Action</th>");
             sb.append("</tr></thead><tbody>");
             for (ScriptVersionInfo version : script.versions) {
-                sb.append("<tr>");
+                // data-version and the two cell classes let an in-place Save (script-save.js) put
+                // the saved description and SHA-256 into this row. Double-quoted: escape() leaves '.
+                sb.append("<tr data-version=\"").append(escape(version.version)).append("\">");
                 sb.append("<td class='mono'>").append(escape(version.version)).append("</td>");
                 sb.append("<td>");
                 if (version.active) {
@@ -1691,14 +1765,8 @@ public class AdminPageRenderer {
                     sb.append("<span class='dim'>&mdash;</span>");
                 }
                 sb.append("</td>");
-                sb.append("<td>").append(escape(version.description)).append("</td>");
-                sb.append("<td class='mono dim'>");
-                if (version.sha256 != null && version.sha256.length() > 12) {
-                    sb.append(escape(version.sha256.substring(0, 12))).append("...");
-                } else {
-                    sb.append(escape(version.sha256));
-                }
-                sb.append("</td>");
+                sb.append("<td class='version-description'>").append(escape(version.description)).append("</td>");
+                sb.append("<td class='mono dim version-sha'>").append(escape(shortSha(version.sha256))).append("</td>");
                 sb.append("<td class='dim'>").append(escape(formatTime(version.createdAt))).append("</td>");
                 if (canModify(script)) {
                     sb.append("<td style='white-space:nowrap;'>");
@@ -1820,7 +1888,7 @@ public class AdminPageRenderer {
                 if (hasSelected) {
                     // The label names the overwrite target: whatever confusion exists about which
                     // version the editor is on, the destructive button always says where it writes.
-                    sb.append("<button type='submit' name='version' value='").append(escape(selectedVersion)).append("' title='Overwrite version ").append(escape(selectedVersion)).append(" in place'>Save (").append(escape(selectedVersion)).append(")</button>");
+                    sb.append("<button type='submit' name='version' value='").append(escape(selectedVersion)).append("' data-save-in-place title='Overwrite version ").append(escape(selectedVersion)).append(" in place'>Save (").append(escape(selectedVersion)).append(")</button>");
                 }
                 sb.append("<button type='submit' formaction='/admin/scripts/register' style='background:#334155;' title='Register the editor content as a new version (auto next #)'>Save as new version</button>");
                 sb.append("</div>");
@@ -1829,6 +1897,8 @@ public class AdminPageRenderer {
                 sb.append("<pre id='syntax-result' style='display:none'></pre>");
                 sb.append("</form>");
                 sb.append(syntaxCheckScript());
+                // After the pre-check's script: its submit listener must run before this one's.
+                sb.append("<script>").append(SCRIPT_SAVE_JS).append("</script>");
             }
             sb.append("</div>");
         }
@@ -2234,7 +2304,9 @@ public class AdminPageRenderer {
         sb.append("<style>");
         sb.append("*{box-sizing:border-box;margin:0;padding:0;} ");
         sb.append("body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;");
-        sb.append("background:#f0f2f5;color:#1a1a2e;line-height:1.5;padding:24px;max-width:1200px;margin:0 auto;} ");
+        // No max-width: pages use the full browser width, so a wide window gives the script editor
+        // (flex:1 beside its fixed-width function panel) the room. Narrow forms cap themselves.
+        sb.append("background:#f0f2f5;color:#1a1a2e;line-height:1.5;padding:24px;} ");
         sb.append("a{color:#2563eb;text-decoration:none;} a:hover{text-decoration:underline;} ");
         sb.append("h1{font-size:22px;font-weight:600;} h2{font-size:16px;font-weight:600;margin:0 0 12px 0;} ");
         sb.append(".header{display:flex;align-items:center;justify-content:space-between;margin-bottom:24px;} ");
@@ -2288,6 +2360,10 @@ public class AdminPageRenderer {
         sb.append(".empty{color:#94a3b8;padding:24px 0;text-align:center;font-style:italic;} ");
         sb.append(".modal-overlay{position:fixed;top:0;left:0;right:0;bottom:0;background:rgba(0,0,0,0.5);display:flex;align-items:center;justify-content:center;z-index:1000;} ");
         sb.append(".modal-content{background:#fff;border-radius:8px;padding:20px;width:90%;max-width:600px;max-height:90vh;overflow-y:auto;} ");
+        // In-place save result on the script page (script-save.js).
+        sb.append(".save-toast{position:fixed;right:24px;bottom:24px;z-index:1001;max-width:480px;padding:10px 14px;border-radius:6px;");
+        sb.append("background:#166534;color:#fff;font-size:13px;box-shadow:0 4px 12px rgba(0,0,0,0.2);cursor:pointer;white-space:pre-wrap;} ");
+        sb.append(".save-toast-err{background:#b91c1c;} ");
         sb.append(".footer{margin-top:24px;padding-top:16px;border-top:1px solid #e2e8f0;font-size:12px;} ");
         sb.append(".tag{display:inline-block;padding:2px 10px;border-radius:999px;font-size:12px;font-weight:500;background:#e2e8f0;color:#475569;} ");
         sb.append(".detail-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:12px;margin-bottom:16px;} ");
@@ -2334,10 +2410,15 @@ public class AdminPageRenderer {
         sb.append(".task-output-block{margin-bottom:16px;} .task-output-block:last-child{margin-bottom:0;} ");
         sb.append(".task-output-label{font-size:12px;color:#64748b;margin-bottom:4px;} ");
         sb.append(".task-output-block pre{margin-top:4px;} ");
-        sb.append(".dbg-workbench{display:grid;grid-template-columns:minmax(0,2fr) minmax(280px,1fr);");
+        // Output | bar | Debug State. debug-split.js sets the two shares when the bar is moved; the
+        // minimums (240px / 280px) match its MIN_OUTPUT / MIN_STATE.
+        sb.append(".dbg-workbench{display:grid;");
+        sb.append("grid-template-columns:minmax(240px,var(--dbg-output-share,2fr)) 6px minmax(280px,var(--dbg-state-share,1fr));");
         sb.append("min-height:300px;margin-top:12px;border:1px solid #cbd5e1;border-radius:7px;overflow:hidden;background:#fff;} ");
         sb.append(".dbg-pane{display:flex;flex-direction:column;min-width:0;min-height:0;} ");
-        sb.append(".dbg-vars-pane{border-left:1px solid #cbd5e1;} ");
+        sb.append(".dbg-splitter{background:#e2e8f0;border-left:1px solid #cbd5e1;border-right:1px solid #cbd5e1;cursor:col-resize;touch-action:none;} ");
+        sb.append(".dbg-splitter:hover,.dbg-splitter:focus-visible,.dbg-resizing .dbg-splitter{background:#93c5fd;outline:none;} ");
+        sb.append(".dbg-resizing,.dbg-resizing *{cursor:col-resize!important;user-select:none!important;-webkit-user-select:none!important;} ");
         sb.append(".dbg-pane-header{display:flex;align-items:center;gap:7px;min-height:44px;padding:6px 10px;");
         sb.append("background:#f8fafc;border-bottom:1px solid #e2e8f0;flex-wrap:wrap;} ");
         sb.append(".dbg-pane-title{margin-right:3px;color:#64748b;font-size:11px;font-weight:700;");
@@ -2351,10 +2432,12 @@ public class AdminPageRenderer {
         sb.append(".dbg-var-section{padding:10px 12px;} .dbg-var-section+.dbg-var-section{border-top:1px solid #e2e8f0;} ");
         sb.append(".dbg-var-section h3{margin:0 0 6px;color:#64748b;font-size:11px;text-transform:uppercase;letter-spacing:.5px;} ");
         sb.append(".dbg-var-section .empty{padding:16px 0;} .dbg-var-section td{overflow-wrap:anywhere;} ");
+        // A variable name stays on one line; its value wraps instead (a very long name scrolls the pane).
+        sb.append(".dbg-var-section td.dbg-var-name{white-space:nowrap;} ");
         sb.append(".dbg-worker-hint{margin:0 0 7px;font-size:11px;} ");
         sb.append(".dbg-workers-table th,.dbg-workers-table td{padding:6px 7px;font-size:11px;} ");
         sb.append(".dbg-workers-table .dbg-worker-current td{background:#fef3c7;color:#854d0e;font-weight:600;} ");
-        sb.append("@media(max-width:850px){.dbg-workbench{grid-template-columns:1fr;}.dbg-vars-pane{border-left:0;border-top:1px solid #cbd5e1;}} ");
+        sb.append("@media(max-width:850px){.dbg-workbench{grid-template-columns:1fr;}.dbg-splitter{display:none;}.dbg-vars-pane{border-top:1px solid #cbd5e1;}} ");
         sb.append(EDITOR_CSS);
         sb.append("</style></head><body>");
         return sb.toString();

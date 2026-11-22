@@ -78,6 +78,13 @@
     caret-color:#cdd6f4; resize:vertical; outline:none; white-space:pre; overflow:auto;
     tab-size:4; -moz-tab-size:4;
 }
+/* Overwrite mode (Insert key): a yellow caret and an OVR badge left of the ƒ button. */
+.pt-editor-overwrite .pt-editor-input { caret-color:#f9e2af; }
+.pt-editor-mode {
+    display:none; position:absolute; top:10px; right:44px; z-index:5; padding:2px 6px; border-radius:4px;
+    background:#f9e2af; color:#1e1e2e; font-size:10px; font-weight:700; letter-spacing:.5px; pointer-events:none;
+}
+.pt-editor-overwrite .pt-editor-mode { display:block; }
 .pt-editor-input[readonly] { caret-color:transparent; }
 .pt-editor-input::selection { background:#45475a; color:#cdd6f4; }
 .pt-editor-input::placeholder { color:#585b70; }

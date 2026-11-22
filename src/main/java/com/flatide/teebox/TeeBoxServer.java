@@ -321,7 +321,8 @@ public class TeeBoxServer {
                     return;
                 }
                 if ("GET".equals(method) && "/admin/scripts".equals(path)) {
-                    writeHtml(exchange, HttpURLConnection.HTTP_OK, pageRenderer.renderScriptsPage());
+                    writeHtml(exchange, HttpURLConnection.HTTP_OK,
+                            pageRenderer.renderScriptsPage(trimToNull(parseQuery(exchange).get("q"))));
                     return;
                 }
                 if ("POST".equals(method) && "/admin/scripts/validate".equals(path)) {
@@ -402,6 +403,10 @@ public class TeeBoxServer {
                             ScriptInputSchema.parse(form.get("inputSchemaJson")));
                     if (inputs == null) {
                         writeScriptInputs(exchange, null);
+                    } else if (wantsJson(exchange)) {
+                        // In-place save from the script page (script-save.js): stay on the page.
+                        writeJson(exchange, HttpURLConnection.HTTP_OK,
+                                pageRenderer.savedVersion(runManager.getScript(scriptId), inputs.version));
                     } else {
                         redirect(exchange, "/admin/scripts/" + urlPath(scriptId) + "?version=" + urlParam(inputs.version));
                     }
@@ -666,8 +671,14 @@ public class TeeBoxServer {
                     // The editor prefills the field with the version's current description, so the
                     // posted value IS the desired state ("" clears). Absent field (non-UI post) = keep.
                     String description = form.get("description");
-                    runManager.updateScriptVersionContent(scriptId.trim(), version.trim(), content, outputRules, description,
+                    ScriptInfo saved = runManager.updateScriptVersionContent(scriptId.trim(), version.trim(), content,
+                            outputRules, description,
                             form.containsKey("inputSchemaJson"), ScriptInputSchema.parse(form.get("inputSchemaJson")));
+                    if (wantsJson(exchange)) {
+                        // In-place Save from the script page (script-save.js): the editor stays as it is.
+                        writeJson(exchange, HttpURLConnection.HTTP_OK, pageRenderer.savedVersion(saved, version.trim()));
+                        return;
+                    }
                     // Return to the version just edited (which may not be the active one), not the default.
                     redirect(exchange, "/admin/scripts/" + urlPath(scriptId.trim()) + "?version=" + urlParam(version.trim()));
                     return;
@@ -914,14 +925,14 @@ public class TeeBoxServer {
                 writeText(exchange, HttpURLConnection.HTTP_NOT_FOUND, "Not found");
             } catch (IllegalArgumentException e) {
                 TeeBoxLog.warn("AdminUI", "Bad request: " + e.getMessage());
-                writeHtml(exchange, HttpURLConnection.HTTP_BAD_REQUEST, pageRenderer.renderErrorPage("Bad request", e.getMessage()));
+                writeAdminError(exchange, HttpURLConnection.HTTP_BAD_REQUEST, "Bad request", e.getMessage());
             } catch (IllegalStateException e) {
                 // Expected operational state (e.g. draining) — no stack trace needed
                 TeeBoxLog.warn("AdminUI", "Rejected: " + e.getMessage());
-                writeHtml(exchange, HttpURLConnection.HTTP_CONFLICT, pageRenderer.renderErrorPage("Unavailable", e.getMessage()));
+                writeAdminError(exchange, HttpURLConnection.HTTP_CONFLICT, "Unavailable", e.getMessage());
             } catch (Exception e) {
                 TeeBoxLog.error("AdminUI", "Server error: " + path, e);
-                writeHtml(exchange, HttpURLConnection.HTTP_INTERNAL_ERROR, pageRenderer.renderErrorPage("Server error", e.getMessage()));
+                writeAdminError(exchange, HttpURLConnection.HTTP_INTERNAL_ERROR, "Server error", e.getMessage());
             }
         }
     }
@@ -2517,6 +2528,21 @@ public class TeeBoxServer {
             out.write(bytes);
         } finally {
             out.close();
+        }
+    }
+
+    /** An admin request made by the page's own script (script-save.js) asks for JSON: its answer,
+     *  errors included, is then JSON instead of a page or a redirect. */
+    private static boolean wantsJson(HttpExchange exchange) {
+        String accept = exchange.getRequestHeaders().getFirst("Accept");
+        return accept != null && accept.contains("application/json");
+    }
+
+    private void writeAdminError(HttpExchange exchange, int status, String title, String message) throws IOException {
+        if (wantsJson(exchange)) {
+            writeJson(exchange, status, errorMap(message));
+        } else {
+            writeHtml(exchange, status, pageRenderer.renderErrorPage(title, message));
         }
     }
 

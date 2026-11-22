@@ -271,6 +271,76 @@ The `/admin/runs` list filters server-side:
 `GET /api/admin/runs` accepts the same filters: `instant=exclude|only` (absent = all) and
 `q=<substring>`, alongside `status`/`offset`/`limit`.
 
+### Scripts List Search (admin UI)
+
+The search box on `/admin/scripts` narrows the list to scripts whose Script ID or Alias contains
+the text, ignoring case. It applies to the registered scripts and to the deleted ones awaiting
+removal, and the headings' counts read `(shown of all)`. When no script matches, the list says
+"No matching scripts"; when no deleted script matches, that card is left out. The browser filters
+the rows already on the page, so a search sends no request. The text is kept in the address as
+`?q=`, so a reload or Back from a script's page shows the same list, and a link such as
+`/admin/scripts?q=calc` opens it filtered.
+
+### Saving Script Source (admin UI)
+
+On a script's page, **Save** (which overwrites the version open in the editor) and the Inputs
+card's **Save inputs** save without reloading the page. The editor keeps its text, caret, undo
+history and scroll position, and "Saved version N." shows for a moment at the bottom right. The
+version's Description and SHA-256 in the Versions table and the Updated time change with it. A
+refused save (a syntax error, no permission, a session that ended) says why in a red notice and
+leaves the editor as it is; after a session ended, sign in again in another tab and save again.
+**Save as new version** and **Debug** lead to another version or page, so they still navigate. The
+saved content is the same bytes a plain form submit sends (CRLF line breaks), so its SHA-256 is the
+same too.
+
+### Script Editor Keys (admin UI)
+
+The script editor (on a script's page and on a debug page) takes these keys the same way on every
+platform:
+
+- **Home** goes to the line's first non-blank character, and to the line start when pressed again;
+  **End** goes to the line end. With Ctrl (or Cmd) they go to the start / end of the whole source,
+  and Shift extends the selection. They also work while the editor is read-only. (On macOS these keys
+  used to scroll the editor without moving the caret.)
+- **Delete** deletes the character after the caret, or the selection.
+- **Insert** switches overwrite mode on and off. In overwrite mode an **OVR** badge shows at the top
+  right and the caret turns yellow; a typed character replaces the character after the caret,
+  except at a line end or over a selection. Text typed through an input method (Korean and other
+  IMEs) is still inserted. On macOS a PC keyboard's Insert key works too (macOS reports it as the
+  Help key); Apple keyboards have no Insert key.
+- **Tab** indents and **Shift+Tab** outdents. With several lines selected they work on each of
+  those lines (an empty line stays empty) and the lines stay selected, so the key can be pressed
+  again; otherwise Tab types four spaces and Shift+Tab outdents the caret's line. Shift+Tab takes
+  off up to four spaces, or one tab.
+- **Ctrl+/** (or **Cmd+/**) comments the selected lines, or the caret's line, with `//`. When every
+  non-blank line is already a `//` comment it uncomments them instead; otherwise each non-blank line
+  gets `// ` at the shallowest indent among them.
+- **Shift+Alt+F** (**Shift+Option+F** on a Mac) beautifies: it re-indents the selected lines, or the
+  whole source when nothing is selected, four spaces per block level, and drops blanks at the end of
+  lines. A block opens at `then` / `do` and closes at `end`; `else`, `elseif` and `monitor` sit at
+  their block's level; a line inside brackets that span lines goes one level in. It changes nothing
+  within a line (the spacing between words stays as written), and it leaves alone a line that
+  continues a string or a `/* */` comment from the line before. Selected lines are indented for
+  their place in the whole source. On a source of a couple of thousand lines it takes a second or
+  two, because the browser records the change for undo line by line.
+- **Undo** is Ctrl+Z (or Cmd+Z); **redo** is Ctrl+Y, Ctrl+Shift+Z or Cmd+Shift+Z. The editor's own
+  edits — Tab / Shift+Tab, the indent after Enter, Ctrl+/ comment toggle, beautify, overwrite,
+  Delete and **Insert …()** from the function reference — are each one undo step, like typing, also
+  when they change many lines. The history is
+  the browser's: it survives an in-place **Save** but not a reload, and it is shared by the whole
+  page, so once the editor's edits are all undone, a further undo goes on to undo typing in other
+  fields of the page (such as Description) and moves the cursor there.
+
+### Debug Page Layout (admin UI)
+
+On a debug page, drag the bar between **Output** and **Debug State** to share the width between
+them (or focus the bar with Tab and press the left/right arrow keys); a double-click puts back the
+default 2 : 1. Output keeps at least 240px and Debug State at least 280px. The browser remembers
+the split, so it stays after a reload or a **Restart** (which opens a new debug page); it is kept
+per browser, not per user. In a window narrower than 850px the two panes stack and the bar is
+hidden. In Locals, Globals and Function Returns a name stays on one line and its value wraps
+instead; a very long name makes the pane scroll sideways, or widen Debug State with the bar.
+
 ### Script Input Definitions
 
 The script detail page's **Inputs** card describes the selected version's Props.
@@ -805,6 +875,9 @@ curl http://127.0.0.1:18080/health
 ### Run Detail
 
 Information available on the run detail page:
+- **Script**: the script's name opens its page with the version the run ran open in the editor
+  (so does the Script column of the runs list and the dashboard; a version deleted since then
+  opens the page's default one)
 - **Script Output**: ProperTee `PRINT()` output
 - **Script Errors**: `PRINT_ERR()` output
 - **Task Output**: stdout/stderr of each task (external process)

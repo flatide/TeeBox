@@ -2,6 +2,41 @@
 
 All notable changes to TeeBox are documented here.
 
+## Unreleased
+
+- **The scripts page has a search box.** It shows the scripts whose Script ID or Alias contains the
+  text, ignoring case — registered and deleted alike, with the headings counting what is shown.
+  The text is kept in the address (`/admin/scripts?q=…`), so a reload, Back or a shared link shows
+  the same list.
+- **Save keeps you on the script page.** Save (the version in the editor) and Save inputs save
+  without reloading the page — the editor keeps its text, caret, undo history and scroll position,
+  and a notice says "Saved version N." (or why it was not saved). Save as new version and Debug
+  still go to the new version / the debugger.
+- **A run's script name opens the script.** In the runs list, the dashboard and a run's page, the
+  script name links to the script page with the version the run ran open in the editor.
+- **The script editor takes Home, End, Delete and Insert, and undo / redo keys.** Home goes to the
+  line's first non-blank character (again: the line start), End to the line end, Ctrl/Cmd+Home/End
+  to the start/end of the source, Shift extends — on macOS these keys only scrolled the editor.
+  Delete deletes forward. Insert switches overwrite mode (an OVR badge and a yellow caret). Ctrl/Cmd+Z
+  undoes and Ctrl+Y, Ctrl+Shift+Z or Cmd+Shift+Z redoes; the editor's own edits (Tab, the indent
+  after Enter, Ctrl+/ comments, Insert from the function reference) now land in the browser's undo
+  history — they used to replace the text, which broke undo.
+- **The script editor works on selected lines, and beautifies.** With several lines selected, Tab /
+  Shift+Tab indent / outdent each of them and Ctrl/Cmd+/ comments or uncomments them all — Tab used
+  to replace the selection and Shift+Tab and Ctrl+/ acted on the first line only. Shift+Alt+F
+  (Shift+Option+F on a Mac) re-indents the selected lines, or the whole source, by its blocks;
+  spacing within a line, continued strings and `/* */` comments stay as written. Each is one undo
+  step.
+- **The debug page's Output and Debug State panes can be resized.** Drag the bar between them (or
+  focus it and use the left/right arrow keys); a double-click puts back the default 2 : 1. The
+  browser remembers the split, so it survives a reload and a Restart.
+- **Debug State keeps variable names on one line.** In Locals, Globals and Function Returns the
+  name column was squeezed by long values, so names broke over several lines; now the value wraps
+  instead.
+- **The admin pages use the full browser width.** They were capped at 1200px, so a wide window
+  left the script editor no wider than on a small screen; now the editor (and every other page)
+  grows with the window.
+
 ## 1.45.0
 
 **459 TeeBox tests (plus 26 admin UI script tests) green. Packaged with propertee2 0.47.0 at

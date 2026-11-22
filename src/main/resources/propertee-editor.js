@@ -200,34 +200,332 @@
         return s;
     }
 
-    function insertAtCursor(ta, text) {
-        if (ta.readOnly) return;
+    // TeeBox addition: every edit the editor makes itself (indent, auto-indent, comment toggle,
+    // overwrite, Delete, Insert from the reference panel) goes through the browser's own editing
+    // command, so it lands in the textarea's undo history like typing does — assigning ta.value
+    // instead would drop or scramble that history. The command fires the input event (which
+    // re-highlights). Where the browser lacks the command the edit still happens, without undo.
+    function replaceRange(ta, start, end, text) {
+        if (start === end && !text) return;   // 'delete' on an empty range would be a Backspace
         ta.focus();
-        var start = ta.selectionStart, end = ta.selectionEnd, v = ta.value;
-        ta.value = v.substring(0, start) + text + v.substring(end);
-        ta.selectionStart = ta.selectionEnd = start + text.length;
-        ta.dispatchEvent(new Event('input'));
+        ta.setSelectionRange(start, end);
+        if (!runCommand(text ? 'insertText' : 'delete', text)) {
+            ta.setRangeText(text, start, end, 'end');
+            ta.dispatchEvent(new Event('input'));
+        }
     }
 
-    // Tab indent / Shift-Tab dedent / Enter auto-indent / Ctrl-slash comment toggle.
-    function handleKey(e, ta, refresh) {
+    // Chrome runs a multi-line insert (and its undo) line by line, with an input event for each
+    // line: the editor re-highlights once, after the command, instead of on every one of them.
+    function runCommand(name, value) {
+        var target = document.activeElement;
+        if (target) target.ptCommand = true;
+        try {
+            return document.execCommand(name, false, value) === true;
+        } catch (e) {
+            return false;
+        } finally {
+            if (target) {
+                target.ptCommand = false;
+                if (target.ptEditor) target.ptEditor.refresh();
+            }
+        }
+    }
+
+    function insertAtCursor(ta, text) {
         if (ta.readOnly) return;
+        replaceRange(ta, ta.selectionStart, ta.selectionEnd, text);
+    }
+
+    function lineStartOf(value, pos) {
+        return pos === 0 ? 0 : value.lastIndexOf('\n', pos - 1) + 1;
+    }
+
+    function lineEndOf(value, pos) {
+        var end = value.indexOf('\n', pos);
+        return end === -1 ? value.length : end;
+    }
+
+    // UTF-16 units of the character at pos (2 for a surrogate pair).
+    function charLength(value, pos) {
+        var code = value.charCodeAt(pos);
+        return code >= 0xD800 && code <= 0xDBFF && pos + 1 < value.length ? 2 : 1;
+    }
+
+    // A letter key, also when a non-Latin layout (Korean, ...) is active: then e.key is that
+    // layout's character and e.code still names the physical key.
+    function isLetter(e, letter) {
+        var key = (e.key || '').toLowerCase();
+        return key === letter || (/[^\x00-\x7f]/.test(key) && e.code === 'Key' + letter.toUpperCase());
+    }
+
+    // The Insert key. macOS reports a PC keyboard's Insert key as its Help key: Chrome then sends
+    // key 'Help' with code 'Insert', Safari key 'Help'. (Apple keyboards have no Insert key.)
+    function isInsertKey(e) {
+        return e.key === 'Insert' || e.key === 'Help' || e.code === 'Insert';
+    }
+
+    // TeeBox addition — Home / End: macOS only scrolls a textarea on these keys, so the editor moves
+    // the caret itself, the same on every platform. Home goes to the line's first non-blank
+    // character, or to the line start when already there; End goes to the line end; with Ctrl (or
+    // Cmd) they go to the start / end of the whole source; Shift extends the selection.
+    function moveHomeEnd(e, ta) {
+        var value = ta.value;
+        var backward = ta.selectionDirection === 'backward';
+        var anchor = backward ? ta.selectionEnd : ta.selectionStart;
+        var focus = backward ? ta.selectionStart : ta.selectionEnd;
+        var target;
+        if (e.ctrlKey || e.metaKey) {
+            target = e.key === 'Home' ? 0 : value.length;
+        } else if (e.key === 'End') {
+            target = lineEndOf(value, focus);
+        } else {
+            var start = lineStartOf(value, focus);
+            var first = start + value.substring(start, lineEndOf(value, focus)).match(/^[ \t]*/)[0].length;
+            target = focus === first ? start : first;
+        }
+        if (e.shiftKey) {
+            ta.setSelectionRange(Math.min(anchor, target), Math.max(anchor, target),
+                target < anchor ? 'backward' : 'forward');
+        } else {
+            ta.setSelectionRange(target, target);
+        }
+    }
+
+    // TeeBox addition — Delete, Insert (overwrite) and undo / redo; true when the key was taken.
+    // Insert switches overwrite mode (browsers have none): a typed character then replaces the one
+    // after the caret instead of pushing it right — except at a line end, or over a selection.
+    // Undo is Ctrl+Z / Cmd+Z; redo is Ctrl+Y, Ctrl+Shift+Z or Cmd+Shift+Z — the same history as the
+    // browser's own undo; where the browser cannot run it, the key keeps its native meaning.
+    function handleEditKey(e, ta, state) {
+        var plain = !e.ctrlKey && !e.metaKey && !e.altKey;
+        if (isInsertKey(e) && plain && !e.shiftKey) {
+            e.preventDefault();
+            state.setOverwrite(!state.overwrite);
+            return true;
+        }
+        if (e.key === 'Delete' && plain && !e.shiftKey) {
+            e.preventDefault();
+            if (!runCommand('forwardDelete')) {
+                var from = ta.selectionStart, to = ta.selectionEnd;
+                if (from === to && to < ta.value.length) to += charLength(ta.value, to);
+                replaceRange(ta, from, to, '');
+            }
+            return true;
+        }
+        var undo = (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && isLetter(e, 'z');
+        var redo = ((e.ctrlKey || e.metaKey) && !e.altKey && e.shiftKey && isLetter(e, 'z'))
+            || (e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && isLetter(e, 'y'));
+        if (undo || redo) {
+            if (runCommand(undo ? 'undo' : 'redo')) e.preventDefault();
+            return true;
+        }
+        if (state.overwrite && plain && e.key.length === 1) {
+            var at = ta.selectionStart, value = ta.value;
+            if (at === ta.selectionEnd && at < value.length && value.charAt(at) !== '\n') {
+                e.preventDefault();
+                replaceRange(ta, at, at + charLength(value, at), e.key);
+            }
+            return true;
+        }
+        return false;
+    }
+
+    // TeeBox addition — line edits over a selection: indent, outdent, comment toggle and beautify.
+    var INDENT = '    ';
+
+    // The lines a selection touches, from the start of its first line to the end of its last; a
+    // selection ending right after a line break does not take in the next line.
+    function touchedLines(value, start, end) {
+        var from = lineStartOf(value, start);
+        var stop = end > start && value.charAt(end - 1) === '\n' ? end - 1 : end;
+        return { start: from, end: lineEndOf(value, Math.max(from, stop)) };
+    }
+
+    function indentLength(line) {
+        return line.match(/^[ \t]*/)[0].length;
+    }
+
+    // Rewrite the lines of range as one edit (one undo step). edit(line, index) returns null or
+    // {at, remove, insert[, trimEnd]}: replace `remove` characters at column `at` with `insert`
+    // (trimEnd also drops trailing blanks). Only the changed lines are replaced and the scroll
+    // position is kept, so the view does not jump. Afterwards wholeLines selects the lines of
+    // range; otherwise the selection stays on its characters. False when nothing changes.
+    function rewriteLines(ta, range, edit, wholeLines) {
+        var value = ta.value;
+        var lines = value.substring(range.start, range.end).split('\n');
+        var marks = [ta.selectionStart, ta.selectionEnd];
+        var moved = marks.slice();
+        var out = [];
+        var oldStart = range.start, newStart = range.start;
+        for (var i = 0; i < lines.length; i++) {
+            var line = lines[i], change = edit(line, i), next = line;
+            if (change) {
+                next = line.substring(0, change.at) + change.insert + line.substring(change.at + change.remove);
+                if (change.trimEnd) next = next.replace(/[ \t]+$/, '');
+            }
+            for (var m = 0; m < marks.length; m++) {
+                var col = marks[m] - oldStart;
+                if (col < 0 || col > line.length) continue;
+                if (change) {
+                    if (col >= change.at + change.remove) {
+                        col += change.insert.length - change.remove;
+                    } else if (col > change.at) {
+                        col = change.at + change.insert.length;
+                    }
+                }
+                moved[m] = newStart + Math.min(col, next.length);
+            }
+            out.push(next);
+            oldStart += line.length + 1;
+            newStart += next.length + 1;
+        }
+        var first = 0, last = lines.length - 1;
+        while (first <= last && out[first] === lines[first]) first++;
+        if (first > last) return false;
+        while (out[last] === lines[last]) last--;
+        var from = range.start;
+        for (var k = 0; k < first; k++) from += lines[k].length + 1;
+        var top = ta.scrollTop, left = ta.scrollLeft;
+        replaceRange(ta, from, from + lines.slice(first, last + 1).join('\n').length,
+            out.slice(first, last + 1).join('\n'));
+        ta.scrollTop = top;
+        ta.scrollLeft = left;
+        // The browser fires no scroll event when the position ends where it was (Chrome clears the
+        // replaced lines first, scrolling to the top), so tell the editor to line up its layers.
+        ta.dispatchEvent(new Event('scroll'));
+        if (wholeLines) ta.setSelectionRange(range.start, range.start + out.join('\n').length);
+        else ta.setSelectionRange(moved[0], moved[1]);
+        return true;
+    }
+
+    // The indent level beautify gives each line of a source: blocks open at `then` / `do` and close
+    // at `end`; `else`, `elseif` and `monitor` sit at their block's level; a line inside unclosed
+    // brackets ( [ { goes one level deeper than the line that opened the innermost one. Strings
+    // and comments are skipped. keep marks a line that starts inside a string (its blanks are part
+    // of the string) or a block comment: beautify leaves those lines as they are.
+    function indentLevels(value) {
+        var lines = value.split('\n');
+        var result = [];
+        var depth = 0, open = [];   // open: for each unclosed bracket, the level of its line
+        var inString = false, inComment = false;
+        function contentLevel() {
+            return open.length ? open[open.length - 1] + 1 : depth;
+        }
+        for (var ln = 0; ln < lines.length; ln++) {
+            var text = lines[ln];
+            var info = { keep: inString || inComment, level: null, endsInString: false };
+            for (var i = 0; i < text.length; i++) {
+                var c = text.charAt(i);
+                if (inString) {
+                    if (c === '\\') i++;
+                    else if (c === '"') inString = false;
+                    continue;
+                }
+                if (inComment) {
+                    if (c === '*' && text.charAt(i + 1) === '/') { inComment = false; i++; }
+                    continue;
+                }
+                if (c === ' ' || c === '\t' || c === ';') continue;
+                if (c === '/' && text.charAt(i + 1) === '/') break;
+                if (c === '/' && text.charAt(i + 1) === '*') { inComment = true; i++; continue; }
+                var word = /[A-Za-z_]/.test(c) ? text.substring(i).match(/^[A-Za-z_][A-Za-z0-9_]*/)[0] : null;
+                if (word) i += word.length - 1;
+                // The line's level is taken at its first token: a line starting with end / elseif
+                // / else / monitor sits one block out, one starting with a closing bracket at the
+                // level of the line that opened it.
+                if (word === 'end' || word === 'elseif') {
+                    depth = Math.max(0, depth - 1);
+                } else if (c === ')' || c === ']' || c === '}') {
+                    var opener = open.pop();
+                    if (info.level === null && opener !== undefined) info.level = opener;
+                } else if (word === 'else' || word === 'monitor') {
+                    if (info.level === null) info.level = Math.max(0, depth - 1);
+                } else {
+                    if (info.level === null) info.level = contentLevel();
+                    if (word === 'then' || word === 'do') depth++;
+                    else if (c === '(' || c === '[' || c === '{') open.push(info.level);
+                    else if (c === '"') inString = true;
+                }
+            }
+            if (info.level === null) info.level = contentLevel();
+            info.endsInString = inString;
+            result.push(info);
+        }
+        return result;
+    }
+
+    // Tab / Shift+Tab: over several lines indent / outdent each of them (an empty line stays
+    // empty); Tab otherwise types the indent, Shift+Tab outdents the caret's line.
+    function indentKey(e, ta) {
+        var start = ta.selectionStart, end = ta.selectionEnd, value = ta.value;
+        var several = value.substring(start, end).indexOf('\n') !== -1;
+        if (!e.shiftKey && !several) {
+            replaceRange(ta, start, end, INDENT);
+            return;
+        }
+        rewriteLines(ta, touchedLines(value, start, end), function (line) {
+            if (!e.shiftKey) return line ? { at: 0, remove: 0, insert: INDENT } : null;
+            var n = line.charAt(0) === '\t' ? 1 : line.match(/^ {0,4}/)[0].length;
+            return n ? { at: 0, remove: n, insert: '' } : null;
+        }, several);
+    }
+
+    // Ctrl/Cmd+/: when every non-blank touched line is a // comment, uncomment them; otherwise put
+    // "// " in front of each, lined up at the shallowest indent. A lone blank line gets one too.
+    function commentKey(ta) {
+        var start = ta.selectionStart, end = ta.selectionEnd, value = ta.value;
+        var several = value.substring(start, end).indexOf('\n') !== -1;
+        var range = touchedLines(value, start, end);
+        var lines = value.substring(range.start, range.end).split('\n');
+        var code = lines.filter(function (line) { return /\S/.test(line); });
+        if (code.length && code.every(function (line) { return /^\s*\/\//.test(line); })) {
+            rewriteLines(ta, range, function (line) {
+                var m = line.match(/^(\s*)\/\/ ?/);
+                return m ? { at: m[1].length, remove: m[0].length - m[1].length, insert: '' } : null;
+            }, several);
+            return;
+        }
+        var column = Math.min.apply(null, (code.length ? code : lines).map(indentLength));
+        rewriteLines(ta, range, function (line) {
+            return /\S/.test(line) || !several ? { at: column, remove: 0, insert: '// ' } : null;
+        }, several);
+    }
+
+    // Shift+Alt+F (Shift+Option+F on a Mac): re-indent the selected lines, or the whole source,
+    // by block structure (indentLevels) and drop trailing blanks. Text within a line is not
+    // touched, nor a line that starts inside a string or block comment.
+    function beautifyKey(ta) {
+        var start = ta.selectionStart, end = ta.selectionEnd, value = ta.value;
+        var range = start === end ? { start: 0, end: value.length } : touchedLines(value, start, end);
+        var levels = indentLevels(value);
+        var first = value.substring(0, range.start).split('\n').length - 1;
+        rewriteLines(ta, range, function (line, i) {
+            var info = levels[first + i];
+            if (info.keep) return null;
+            // A blank line ends up empty: trimEnd drops the indent again.
+            return { at: 0, remove: indentLength(line), insert: new Array(info.level + 1).join(INDENT),
+                trimEnd: !info.endsInString };
+        }, start !== end);
+    }
+
+    // Home/End everywhere (also read-only); then Delete / Insert / undo / redo / overwrite; then
+    // Tab indent / Shift-Tab outdent / Enter auto-indent / Ctrl-slash comment toggle / Shift-Alt-F
+    // beautify. Keys typed while an input method (Korean, ...) is composing stay with it, except
+    // Tab/Enter as before.
+    function handleKey(e, ta, state) {
+        var composing = e.isComposing || e.keyCode === 229;
+        if ((e.key === 'Home' || e.key === 'End') && !e.altKey && !composing) {
+            e.preventDefault();
+            moveHomeEnd(e, ta);
+            state.revealCaret();
+            return;
+        }
+        if (ta.readOnly) return;
+        if (!composing && handleEditKey(e, ta, state)) return;
         if (e.key === 'Tab') {
             e.preventDefault();
-            var start = ta.selectionStart, end = ta.selectionEnd, value = ta.value;
-            if (e.shiftKey) {
-                var lineStart = value.lastIndexOf('\n', start - 1) + 1;
-                var line = value.substring(lineStart, end);
-                if (line.startsWith('    ')) {
-                    ta.value = value.substring(0, lineStart) + line.substring(4) + value.substring(end);
-                    ta.selectionStart = Math.max(lineStart, start - 4);
-                    ta.selectionEnd = end - 4;
-                }
-            } else {
-                ta.value = value.substring(0, start) + '    ' + value.substring(end);
-                ta.selectionStart = ta.selectionEnd = start + 4;
-            }
-            refresh();
+            indentKey(e, ta);
         } else if (e.key === 'Enter') {
             var s = ta.selectionStart, val = ta.value;
             var currentLine = val.substring(0, s).split('\n').pop();
@@ -236,28 +534,14 @@
             var shouldIndent = ['then', 'do', 'else'].some(function (kw) { return trimmed.endsWith(kw); });
             if (shouldIndent || indent.length > 0) {
                 e.preventDefault();
-                var ins = '\n' + (shouldIndent ? indent + '    ' : indent);
-                ta.value = val.substring(0, s) + ins + val.substring(s);
-                ta.selectionStart = ta.selectionEnd = s + ins.length;
-                refresh();
+                replaceRange(ta, s, ta.selectionEnd, '\n' + (shouldIndent ? indent + '    ' : indent));
             }
         } else if (e.key === '/' && (e.ctrlKey || e.metaKey)) {
             e.preventDefault();
-            var cs = ta.selectionStart, ce = ta.selectionEnd, cv = ta.value;
-            var ls = cv.lastIndexOf('\n', cs - 1) + 1;
-            var le = cv.indexOf('\n', ce); if (le === -1) le = cv.length;
-            var ln = cv.substring(ls, le);
-            if (ln.trim().startsWith('//')) {
-                var un = ln.replace(/^(\s*)\/\/\s?/, '$1');
-                ta.value = cv.substring(0, ls) + un + cv.substring(le);
-                ta.selectionStart = cs; ta.selectionEnd = ce - (ln.length - un.length);
-            } else {
-                var ind = ln.match(/^\s*/)[0];
-                var cm = ind + '// ' + ln.substring(ind.length);
-                ta.value = cv.substring(0, ls) + cm + cv.substring(le);
-                ta.selectionStart = cs + 3; ta.selectionEnd = ce + 3;
-            }
-            refresh();
+            commentKey(ta);
+        } else if (e.shiftKey && e.altKey && !e.ctrlKey && !e.metaKey && isLetter(e, 'f')) {
+            e.preventDefault();
+            beautifyKey(ta);
         }
     }
 
@@ -280,6 +564,8 @@
         var debugMarker = document.createElement('div'); debugMarker.className = 'pt-editor-debug-line';
         var errorMarker = document.createElement('div'); errorMarker.className = 'pt-editor-error-line';
         var syntax = document.createElement('pre'); syntax.className = 'pt-editor-syntax'; syntax.setAttribute('aria-hidden', 'true');
+        var modeBadge = document.createElement('div'); modeBadge.className = 'pt-editor-mode'; modeBadge.textContent = 'OVR';
+        modeBadge.title = 'Overwrite mode: typing replaces the character after the caret. Press Insert to switch back.';
 
         ta.parentNode.insertBefore(row, ta);
         row.appendChild(editor);
@@ -290,6 +576,7 @@
         markers.appendChild(errorMarker);
         bodyEl.appendChild(syntax);
         bodyEl.appendChild(ta);
+        editor.appendChild(modeBadge);
 
         var breakpointLines = [];
         var debugLine = null;
@@ -399,12 +686,55 @@
             refresh: refresh
         };
         ta.ptEditor = api;
-        ta.addEventListener('input', refresh);
+        ta.addEventListener('input', function () { if (!ta.ptCommand) refresh(); });
         ta.addEventListener('scroll', syncScroll);
         // Debug consoles switch between editable PAUSED/ENDED and locked RUNNING states without
         // rebuilding the editor. Keep the key handler installed and let handleKey honor the live
         // textarea.readOnly property.
-        ta.addEventListener('keydown', function (e) { handleKey(e, ta, refresh); });
+        // setSelectionRange does not scroll the textarea (not sideways, at least), so after Home/End
+        // bring the caret into view: its line from the line height, its column by measuring the
+        // text before it in the editor's font.
+        var measureContext = null;
+        function textWidth(text, style) {
+            if (!measureContext) measureContext = document.createElement('canvas').getContext('2d');
+            if (!measureContext) return text.length * 8;
+            measureContext.font = style.fontStyle + ' ' + style.fontWeight + ' ' + style.fontSize + ' ' + style.fontFamily;
+            var expanded = '';
+            for (var i = 0; i < text.length; i++) {
+                expanded += text.charAt(i) === '\t' ? '    '.substring(expanded.length % 4) : text.charAt(i);
+            }
+            return measureContext.measureText(expanded).width;
+        }
+        function revealCaret() {
+            var style = window.getComputedStyle(ta);
+            var lineHeight = parseFloat(style.lineHeight) || 22;
+            var paddingTop = parseFloat(style.paddingTop) || 0;
+            var paddingRight = parseFloat(style.paddingRight) || 0;
+            var before = ta.value.substring(0, ta.selectionDirection === 'backward' ? ta.selectionStart : ta.selectionEnd);
+            var lines = before.split('\n');
+            var top = paddingTop + (lines.length - 1) * lineHeight;
+            if (top < ta.scrollTop) {
+                ta.scrollTop = Math.max(0, top - paddingTop);
+            } else if (top + lineHeight > ta.scrollTop + ta.clientHeight) {
+                ta.scrollTop = top + lineHeight + paddingTop - ta.clientHeight;
+            }
+            var x = (parseFloat(style.paddingLeft) || 0) + textWidth(lines[lines.length - 1], style);
+            if (x < ta.scrollLeft) {
+                ta.scrollLeft = Math.max(0, x - paddingRight);
+            } else if (x > ta.scrollLeft + ta.clientWidth - paddingRight) {
+                ta.scrollLeft = x - ta.clientWidth + 2 * paddingRight;
+            }
+            syncScroll();
+        }
+        var keyState = {
+            revealCaret: revealCaret,
+            overwrite: false,
+            setOverwrite: function (on) {
+                keyState.overwrite = on;
+                editor.classList.toggle('pt-editor-overwrite', on);
+            }
+        };
+        ta.addEventListener('keydown', function (e) { handleKey(e, ta, keyState); });
         if (breakpointMode) {
             gutter.addEventListener('click', function (e) {
                 var target = e.target;

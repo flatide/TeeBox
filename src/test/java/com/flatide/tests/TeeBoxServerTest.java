@@ -449,6 +449,42 @@ public class TeeBoxServerTest {
     }
 
     @Test
+    public void scriptsListSearchesTheScriptIdAndAlias() throws Exception {
+        TestServer testServer = createServer();
+        try {
+            Assert.assertFalse("no search box while there is no script",
+                    getHtml(testServer.baseUrl + "/admin/scripts", 200).contains("id='scripts-search'"));
+
+            TeeBoxClient client = new TeeBoxClient(testServer.baseUrl, null);
+            client.registerScript("calc_sum", "1", "return {\"n\": 1}\n", "one", Arrays.asList("test"), true);
+            client.updateScriptSettings("calc_sum", 0, false, "Say \"sum\"");
+            client.registerScript("old_job", "1", "return {\"n\": 2}\n", "one", Arrays.asList("test"), true);
+            assertStatus(testServer.baseUrl + "/api/publisher/scripts/old_job", "DELETE", null, null, 200);
+
+            // What the page's script filters on: the rows of both tables, with their ID and alias.
+            String page = getHtml(testServer.baseUrl + "/admin/scripts", 200);
+            Assert.assertTrue("search box", page.contains("<input type='text' id='scripts-search' "));
+            Assert.assertTrue("an empty box without a query", page.contains("value=\"\""));
+            Assert.assertTrue("the search script is on the page", page.contains("getElementById('scripts-search')"));
+            Assert.assertTrue("a registered row carries its ID and alias",
+                    page.contains("<tbody id='scripts-rows'><tr data-script-id=\"calc_sum\" data-alias=\"Say &quot;sum&quot;\">"));
+            Assert.assertTrue("a deleted row carries its ID",
+                    page.contains("<tbody id='deleted-scripts-rows'><tr data-script-id=\"old_job\">"));
+            Assert.assertTrue("counts the script can rewrite",
+                    page.contains("Registered Scripts <span id='scripts-count'>(1)</span>")
+                            && page.contains("Deleted Scripts <span id='deleted-scripts-count'>(1)</span>"));
+
+            // The query in the address goes back into the box, escaped.
+            String echoed = getHtml(testServer.baseUrl + "/admin/scripts?q=%20%22%3E%3Cb%3Ecalc%20", 200);
+            Assert.assertTrue("query put back, trimmed and escaped",
+                    echoed.contains("value=\"&quot;&gt;&lt;b&gt;calc\""));
+            Assert.assertFalse("no markup from the query", echoed.contains("<b>calc"));
+        } finally {
+            testServer.close();
+        }
+    }
+
+    @Test
     public void scriptVersionCanBeDeletedButNotTheActiveOne() throws Exception {
         TestServer testServer = createServer();
         try {
@@ -649,6 +685,115 @@ public class TeeBoxServerTest {
             Assert.assertEquals("", ((Map<?, ?>) ((List<?>) info.get("versions")).get(0)).get("description"));
         } finally {
             testServer.close();
+        }
+    }
+
+    @Test
+    public void saveAndSaveInputsAnswerJsonToThePageScript() throws Exception {
+        TestServer testServer = createServer();
+        try {
+            TeeBoxClient client = new TeeBoxClient(testServer.baseUrl, null);
+            client.registerScript("in_place", "1", "return 1\n", "first", Arrays.asList("t"), true);
+
+            String page = getHtml(testServer.baseUrl + "/admin/scripts/in_place", 200);
+            Assert.assertTrue("Save is saved in place",
+                    page.contains("value='1' data-save-in-place title='Overwrite version 1 in place'>Save (1)</button>"));
+            Assert.assertTrue("Save inputs is saved in place", page.contains("data-inputs-save data-save-in-place"));
+            Assert.assertFalse("Save as new version still submits",
+                    page.contains("formaction='/admin/scripts/register' data-save-in-place"));
+            Assert.assertTrue("the page has the save script", page.contains("'data-save-in-place'"));
+            Assert.assertTrue("the version row can be found",
+                    page.contains("<tr data-version=\"1\"><td class='mono'>1</td>"));
+            Assert.assertTrue(page.contains("<td class='version-description'>first</td>"));
+            Assert.assertTrue(page.contains("<td class='mono dim version-sha'>"));
+            Assert.assertTrue(page.contains("id='script-updated'"));
+
+            String content = java.net.URLEncoder.encode("return 2\r\n", "UTF-8");
+            String[] saved = postFormForJson(testServer.baseUrl + "/admin/scripts/update-source",
+                    "scriptId=in_place&content=" + content + "&description=" + java.net.URLEncoder.encode("  second ", "UTF-8")
+                        + "&version=1");
+            Assert.assertEquals("200", saved[0]);
+            Assert.assertTrue(saved[1], saved[1].startsWith("application/json"));
+            Map<String, Object> result = gson.fromJson(saved[2], mapType);
+            Map<String, Object> info = getJsonMap(testServer.baseUrl + "/api/publisher/scripts/in_place", 200);
+            Map<?, ?> version = (Map<?, ?>) ((List<?>) info.get("versions")).get(0);
+            Assert.assertEquals(Boolean.TRUE, result.get("ok"));
+            Assert.assertEquals("in_place", result.get("scriptId"));
+            Assert.assertEquals("1", result.get("version"));
+            Assert.assertEquals("second", result.get("description"));
+            Assert.assertEquals("second", version.get("description"));
+            Assert.assertEquals(((String) version.get("sha256")).substring(0, 12) + "...", result.get("sha256Short"));
+            Assert.assertTrue(String.valueOf(result.get("updated")).matches("\\d{4}-\\d\\d-\\d\\d \\d\\d:\\d\\d:\\d\\d"));
+            Assert.assertTrue("the content is saved as sent",
+                    getHtml(testServer.baseUrl + "/admin/scripts/in_place", 200).contains("return 2\r\n</textarea>"));
+
+            // A refused save answers JSON too, and keeps the version as it was.
+            String[] refused = postFormForJson(testServer.baseUrl + "/admin/scripts/update-source",
+                    "scriptId=in_place&version=1&content=" + java.net.URLEncoder.encode("return (\n", "UTF-8"));
+            Assert.assertEquals("400", refused[0]);
+            Assert.assertTrue(refused[1], refused[1].startsWith("application/json"));
+            Map<String, Object> refusal = gson.fromJson(refused[2], mapType);
+            Assert.assertFalse(String.valueOf(refusal.get("error")).isBlank());
+            Assert.assertEquals(version.get("sha256"), ((Map<?, ?>) ((List<?>) getJsonMap(
+                    testServer.baseUrl + "/api/publisher/scripts/in_place", 200).get("versions")).get(0)).get("sha256"));
+
+            String[] inputs = postFormForJson(testServer.baseUrl + "/admin/scripts/inputs/in_place",
+                    "version=1&inputSchemaJson=" + java.net.URLEncoder.encode("{\"type\":\"object\",\"properties\":{\"n\":{\"type\":\"integer\"}}}", "UTF-8"));
+            Assert.assertEquals("200", inputs[0]);
+            Map<String, Object> inputsResult = gson.fromJson(inputs[2], mapType);
+            Assert.assertEquals(Boolean.TRUE, inputsResult.get("ok"));
+            Assert.assertEquals("1", inputsResult.get("version"));
+            Assert.assertEquals("second", inputsResult.get("description"));
+
+            // A plain form submit (no script) is still answered with the page.
+            Assert.assertEquals(302, postForm(testServer.baseUrl + "/admin/scripts/update-source",
+                    "scriptId=in_place&version=1&content=" + content, null));
+        } finally {
+            testServer.close();
+        }
+    }
+
+    @Test
+    public void runsLinkTheirScriptToTheScriptPage() throws Exception {
+        TestServer testServer = createServer();
+        try {
+            TeeBoxClient client = new TeeBoxClient(testServer.baseUrl, null);
+            client.registerScript("linked_job", "1", "return 1\n", "first", Arrays.asList("t"), true);
+            String runId = (String) client.submitRun("linked_job", null, new LinkedHashMap<String, Object>()).get("runId");
+            waitForRunStatus(testServer.baseUrl, runId, "COMPLETED", 8000L);
+
+            String link = "<a href='/admin/scripts/linked_job?version=1'>linked_job</a>";
+            Assert.assertTrue("runs list",
+                    getHtml(testServer.baseUrl + "/admin/fragments/all-runs", 200).contains(link + " <span class='dim'>@1</span>"));
+            Assert.assertTrue("run detail",
+                    getHtml(testServer.baseUrl + "/admin/runs/" + runId, 200).contains("<code>" + link + "@1</code>"));
+        } finally {
+            testServer.close();
+        }
+    }
+
+    /** POST a form as the script page's own script does (Accept: application/json); answers
+     *  {status, Content-Type, body}. */
+    private String[] postFormForJson(String url, String formBody) throws IOException {
+        HttpURLConnection conn = (HttpURLConnection) new URL(url).openConnection();
+        conn.setInstanceFollowRedirects(false);
+        conn.setRequestMethod("POST");
+        conn.setDoOutput(true);
+        conn.setRequestProperty("Content-Type", "application/x-www-form-urlencoded;charset=UTF-8");
+        conn.setRequestProperty("Accept", "application/json");
+        OutputStream out = conn.getOutputStream();
+        try {
+            out.write(formBody.getBytes("UTF-8"));
+        } finally {
+            out.close();
+        }
+        int code = conn.getResponseCode();
+        InputStream input = code >= 400 ? conn.getErrorStream() : conn.getInputStream();
+        try {
+            return new String[] {String.valueOf(code), String.valueOf(conn.getContentType()), input != null ? readAll(input) : ""};
+        } finally {
+            if (input != null) input.close();
+            conn.disconnect();
         }
     }
 
