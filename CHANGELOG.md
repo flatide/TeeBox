@@ -2,7 +2,13 @@
 
 All notable changes to TeeBox are documented here.
 
-## Unreleased
+## 1.47.0
+
+**463 TeeBox tests (plus 79 admin UI script tests) green. Packaged with propertee2 0.50.0 at
+`d5ac48763081`.**
+
+Reading data that may not be there: the embedded engine moves from propertee2 0.47.0 to 0.50.0
+(spec v0.38.0).
 
 - **Embedded engine upgraded to propertee2 0.50.0** (spec v0.38.0; 1.46.0 packaged 0.47.0). Data
   that may not be there is read in one line. `HAS_KEY(obj, key, ...)` follows several keys into
