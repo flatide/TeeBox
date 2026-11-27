@@ -430,6 +430,12 @@ public class TeeBoxMultiUserUiTest {
             Assert.assertFalse("no Infinity notes left in the panel", html.contains("holds Infinity, -Infinity or NaN"));
             Assert.assertTrue("MIN panel entry at spec v0.36.0", html.contains(
                     "so MIN(prices) is the lowest price (spec v0.36.0).'"));
+            // Spec v0.38.0 (engine 0.50.0): HAS_KEY follows keys, and GET reads what may not be there.
+            Assert.assertTrue("HAS_KEY panel entry at spec v0.38.0", html.contains("sig: 'HAS_KEY(obj, key, ...)'"));
+            Assert.assertTrue("HAS_KEY sample output", html.contains("output: 'true false'"));
+            Assert.assertTrue("GET documented in the panel", html.contains("sig: 'GET(obj, key, ...)'"));
+            Assert.assertTrue("GET sample output", html.contains("output: '0 { \"c\": 1 }'"));
+            Assert.assertTrue("GET highlighted as a built-in", html.contains("|HAS_KEY|GET|KEYS|"));
             Assert.assertTrue("SLEEP panel entry at spec v0.36.0", html.contains(
                     "fails: 'Runtime error if ms is not a number or is negative (spec v0.36.0).'"));
             // Spec v0.33.0 (engine 0.42.0): integers run to ±9,007,199,254,740,991.

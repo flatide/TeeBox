@@ -1336,6 +1336,52 @@ public class TeeBoxServerTest {
     }
 
     @Test
+    public void serverShouldReadDataThatMayNotBeThere() throws Exception {
+        // Spec v0.38.0 (engine 0.50.0): HAS_KEY follows keys into nested data, and GET reads the same
+        // way and returns a Result, so `otherwise` says what to use when a step is not there. An
+        // object comes back whole.
+        TestServer testServer = createServer();
+        try {
+            TeeBoxClient client = new TeeBoxClient(testServer.baseUrl, null);
+            client.registerScript(
+                "nested",
+                "1",
+                "a = {\"b\": {\"c\": 1}, \"users\": [{\"name\": \"Alice\"}]}\n" +
+                "d = GET(a, \"b\", \"c\", \"d\") otherwise 0\n" +
+                "b = GET(a, \"b\") otherwise {}\n" +
+                "missing = GET(a, \"users\", 2, \"name\")\n" +
+                "return {\n" +
+                "  \"has\": HAS_KEY(a, \"users\", 1, \"name\"),\n" +
+                "  \"hasNot\": HAS_KEY(a, \"b\", \"c\", \"d\"),\n" +
+                "  \"fallback\": d,\n" +
+                "  \"object\": b,\n" +
+                "  \"name\": GET(a, \"users\", 1, \"name\").value,\n" +
+                "  \"missingOk\": missing.ok,\n" +
+                "  \"missing\": missing.value\n" +
+                "}\n",
+                "nested data test",
+                Arrays.asList("test"),
+                true
+            );
+            String runId = (String) client.submitRun("nested", null, new LinkedHashMap<String, Object>()).get("runId");
+            Assert.assertEquals("COMPLETED", client.waitForRunTerminal(runId, 8000L).get("status"));
+            @SuppressWarnings("unchecked")
+            Map<String, Object> resultData = (Map<String, Object>) client.getRunResult(runId).get("resultData");
+            Assert.assertEquals(Boolean.TRUE, resultData.get("has"));
+            Assert.assertEquals(Boolean.FALSE, resultData.get("hasNot"));
+            Assert.assertEquals(0, ((Number) resultData.get("fallback")).intValue());
+            Map<?, ?> object = (Map<?, ?>) resultData.get("object");
+            Assert.assertEquals(1, object.size());
+            Assert.assertEquals(1, ((Number) object.get("c")).intValue());
+            Assert.assertEquals("Alice", resultData.get("name"));
+            Assert.assertEquals(Boolean.FALSE, resultData.get("missingOk"));
+            Assert.assertEquals("GET() users.2 does not exist", resultData.get("missing"));
+        } finally {
+            testServer.close();
+        }
+    }
+
+    @Test
     public void serverShouldKeepPrintfLinesAndRoundToDigits() throws Exception {
         // Spec v0.30.0 (engine 0.39.0): PRINTF writes one line to the run's stdout, as PRINT does;
         // FORMAT returns that text; ROUND/TRUNC with digits round the digits PRINT shows. Spec

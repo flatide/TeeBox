@@ -2,6 +2,27 @@
 
 All notable changes to TeeBox are documented here.
 
+## Unreleased
+
+- **Embedded engine upgraded to propertee2 0.50.0** (spec v0.38.0; 1.46.0 packaged 0.47.0). Data
+  that may not be there is read in one line. `HAS_KEY(obj, key, ...)` follows several keys into
+  nested data and is `true` only when every step is there, and the new `GET(obj, key, ...)` reads
+  the same way and returns a Result — what is there, an object or an array included, or an error
+  naming the first step that is not there (`GET() b.c.d does not exist`):
+  `timeout = GET(config, "http", "timeout") otherwise 30`. A string key names a member of an
+  object and an integer key a position in an array, from 1. Reading `a.b.c.d` directly is still a
+  runtime error when a step is missing.
+- **Changed for existing scripts:** arguments after `HAS_KEY`'s second were ignored
+  (`HAS_KEY(a, "b", "c")` answered for `"b"` alone) and are now followed; an array as `obj` and an
+  integer key were runtime errors and now give an answer; the two errors that remain read
+  `HAS_KEY() argument must be an object or an array` and `HAS_KEY() keys must be strings or
+  integers`.
+- The editor's built-in panel documents `HAS_KEY` and `GET` with their sample outputs, the
+  highlighter knows `GET`, and the inlined browser bundle is refreshed from propertee-js `2c48adb`.
+- Engine 0.48.0 and 0.49.0 come with it and change nothing in TeeBox: they add `--show-shell` and
+  `:list` at `debug>` to the engine's command line, and TeeBox runs commands through its own
+  runner and has its own debugger page.
+
 ## 1.46.0
 
 **462 TeeBox tests (plus 79 admin UI script tests) green. Packaged with propertee2 0.47.0 at
