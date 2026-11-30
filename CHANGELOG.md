@@ -2,10 +2,13 @@
 
 All notable changes to TeeBox are documented here.
 
-## Unreleased
+## 1.49.0
 
-`onerror` and `onstop` become one word each: the embedded engine moves from propertee2 0.51.0 to
-0.52.0 (spec v0.40.0).
+**466 TeeBox tests (plus 79 admin UI script tests) green. Packaged with propertee2 0.52.0 at
+`088ac7d9ce4a`.**
+
+`onerror` and `onstop` become one word each, and a stop can say why: the embedded engine moves
+from propertee2 0.51.0 to 0.52.0 (spec v0.40.0).
 
 - **Embedded engine upgraded to propertee2 0.52.0** (spec v0.40.0). The handler forms are one word
   each — `onerror failure do ... end` and `onstop how do ... end` — and the name after them receives
