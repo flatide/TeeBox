@@ -2,9 +2,13 @@
 
 All notable changes to TeeBox are documented here.
 
-## Unreleased
+## 1.48.0
 
-Stopping one thread: the embedded engine moves from propertee2 0.50.0 to 0.51.0 (spec v0.39.0).
+**465 TeeBox tests (plus 79 admin UI script tests) green. Packaged with propertee2 0.51.0 at
+`085809a7f5ed`.**
+
+Stopping one thread, from a script or from the run page: the embedded engine moves from
+propertee2 0.50.0 to 0.51.0 (spec v0.39.0).
 
 - **Embedded engine upgraded to propertee2 0.51.0** (spec v0.39.0). A thread of a `multi` block
   can end others: `STOP_THREAD(key, ...)`, in a worker or a monitor, ends a thread waiting for its
