@@ -131,10 +131,10 @@ public class NestingLimitTest {
         Assert.assertTrue("its file is a small one: " + file.length(), file.length() < 100_000L);
     }
 
-    /** A run that fails keeps the value its on error handler returned — unless that is too deep. */
+    /** A run that fails keeps the value its onerror handler returned — unless that is too deep. */
     @Test
     public void aTooDeepValueOfTheOnErrorHandlerIsNotKept() throws Exception {
-        String handler = "on error do\n    return x\nend\n";
+        String handler = "onerror do\n    return x\nend\n";
         client.registerScript("handler_1000", "1", handler + nesting(27, 37) + "FAIL(\"as planned\")\n",
                 "handler, 1000 deep", Arrays.asList("test"), true);
         Map<String, Object> run = runToItsEnd("handler_1000", new LinkedHashMap<String, Object>());
@@ -149,7 +149,7 @@ public class NestingLimitTest {
         Assert.assertEquals("FAILED", run.get("status"));
         String message = String.valueOf(run.get("errorMessage"));
         Assert.assertTrue(message, message.contains("as planned"));
-        Assert.assertTrue(message, message.contains("the value the 'on error' handler returned is nested more than 1000 levels deep, and was not kept"));
+        Assert.assertTrue(message, message.contains("the value the 'onerror' handler returned is nested more than 1000 levels deep, and was not kept"));
         Assert.assertNull(run.get("resultData"));
     }
 

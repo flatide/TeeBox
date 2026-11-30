@@ -1384,7 +1384,7 @@ public class TeeBoxServerTest {
     @Test
     public void serverShouldStopAThreadAndKillItsCommand() throws Exception {
         // Spec v0.39.0 (engine 0.51.0): STOP_THREAD ends another thread of the block. Its SHELL
-        // command is killed, its function's `on stop` block runs, and what the block returns is
+        // command is killed, its function's `onstop` block runs, and what the block returns is
         // the entry's value; the run goes on and completes. The thread list shows it STOPPED.
         TestServer testServer = createServer();
         try {
@@ -1394,7 +1394,7 @@ public class TeeBoxServerTest {
                 "1",
                 "function job() do\n" +
                 "    r = SHELL(\"sleep 30\")\n" +
-                "    on stop do\n" +
+                "    onstop do\n" +
                 "        return \"cleaned up\"\n" +
                 "    end\n" +
                 "end\n" +
@@ -1438,9 +1438,37 @@ public class TeeBoxServerTest {
     }
 
     @Test
+    public void saveRefusesAScriptEveryRuntimeRefuses() throws Exception {
+        // Spec v0.40.0 (engine 0.52.0): the save validation runs the language's load-time rules
+        // after the parser, so the API refuses a script that no runtime would start — here a
+        // misplaced `onerror` — as the editor pre-check already did; the two-word form of
+        // v0.37.0–v0.39.0 is a syntax error.
+        TestServer testServer = createServer();
+        try {
+            String base = testServer.baseUrl;
+            Map<String, Object> misplaced = new LinkedHashMap<String, Object>();
+            misplaced.put("content", "PRINT(1)\nonerror e do\nend\n");
+            Map<String, Object> body = gson.fromJson(
+                postJsonError(base + "/api/publisher/scripts/misplaced/versions", misplaced, 400), mapType);
+            String refused = String.valueOf(body.get("error"));
+            Assert.assertTrue(refused, refused.contains("Line 2:1 - 'onerror' must come right after the imports"));
+
+            Map<String, Object> twoWords = new LinkedHashMap<String, Object>();
+            twoWords.put("content", "on error do\n    PRINT(1)\nend\n");
+            postJsonError(base + "/api/publisher/scripts/twowords/versions", twoWords, 400);
+
+            Map<String, Object> placed = new LinkedHashMap<String, Object>();
+            placed.put("content", "onerror e do\n    PRINT(e.message)\nend\nPRINT(1)\n");
+            postJson(base + "/api/publisher/scripts/placed/versions", placed, 201);
+        } finally {
+            testServer.close();
+        }
+    }
+
+    @Test
     public void serverShouldStopOrKillOneThreadFromTheThreadTable() throws Exception {
         // Spec v0.39.0 (engine 0.51.0): the run page's thread table stops or kills one multi
-        // worker, as the script's STOP_THREAD/KILL_THREAD would — Stop after its `on stop` block,
+        // worker, as the script's STOP_THREAD/KILL_THREAD would — Stop after its `onstop` block,
         // Kill without it — and the run goes on and completes. The main thread has no buttons.
         TestServer testServer = createServer();
         try {
@@ -1450,7 +1478,7 @@ public class TeeBoxServerTest {
                 "1",
                 "function w(name) do\n" +
                 "    SLEEP(20000)\n" +
-                "    on stop do\n" +
+                "    onstop do\n" +
                 "        return name + \" cleaned up\"\n" +
                 "    end\n" +
                 "end\n" +
@@ -1476,7 +1504,7 @@ public class TeeBoxServerTest {
                     }
                 }
             }
-            Thread.sleep(300);   // both workers are in their SLEEP: a stop runs the `on stop` block
+            Thread.sleep(300);   // both workers are in their SLEEP: a stop runs the `onstop` block
             int a = ids.get("a").intValue();
             int b = ids.get("b").intValue();
 
@@ -1503,7 +1531,7 @@ public class TeeBoxServerTest {
             Assert.assertEquals("stopped", resultData.get("a"));
             Assert.assertEquals("a cleaned up", resultData.get("av"));
             Assert.assertEquals("stopped", resultData.get("b"));
-            Assert.assertEquals(0, ((Map<?, ?>) resultData.get("bv")).size());
+            Assert.assertEquals("a killed entry holds the stop's message", "Stopped by the host", resultData.get("bv"));
 
             assertStatus(base + "/api/admin/runs/" + runId + "/threads/" + a + "/stop", "POST", null, null, 409);
             Assert.assertFalse("no buttons once the run has ended",
@@ -2871,6 +2899,30 @@ public class TeeBoxServerTest {
             return readAll(input);
         } finally {
             input.close();
+            conn.disconnect();
+        }
+    }
+
+    /** POST JSON expecting an error status; returns the error body. */
+    private String postJsonError(String url, Map<String, Object> payload, int expectedStatus) throws IOException {
+        HttpURLConnection conn = (HttpURLConnection) new URL(url).openConnection();
+        conn.setRequestMethod("POST");
+        conn.setDoOutput(true);
+        conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
+        OutputStream out = conn.getOutputStream();
+        try {
+            out.write(gson.toJson(payload).getBytes("UTF-8"));
+        } finally {
+            out.close();
+        }
+        Assert.assertEquals(expectedStatus, conn.getResponseCode());
+        InputStream input = conn.getErrorStream();
+        try {
+            return input != null ? readAll(input) : "";
+        } finally {
+            if (input != null) {
+                input.close();
+            }
             conn.disconnect();
         }
     }

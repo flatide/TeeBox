@@ -604,7 +604,7 @@ TeeBox (Java)
 - Kill all tasks in a run: `POST /api/admin/runs/{runId}/kill-tasks`
 - Stop or kill one thread of a run (1.48.0, spec v0.39.0): the **Stop** / **Kill** buttons in the run page's
   Threads table, or `POST /api/admin/runs/{runId}/threads/{threadId}/stop` (`/kill`). The thread ends as the
-  script's `STOP_THREAD` / `KILL_THREAD` would end it — Stop after its `on stop` block, Kill without it — its
+  script's `STOP_THREAD` / `KILL_THREAD` would end it — Stop after its `onstop` block, Kill without it — its
   SHELL command is killed, and the run goes on.
 
 TeeBox first attempts a process group kill, and falls back to collecting and killing the child process tree individually when needed.

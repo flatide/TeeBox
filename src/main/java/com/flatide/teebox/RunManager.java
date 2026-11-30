@@ -513,8 +513,9 @@ public class RunManager {
     /**
      * Editor pre-check: parse errors plus the unknown-builtin lint (ALL-CAPS calls that no builtin,
      * host function, or interpreter-dispatched name matches — guaranteed call-time failures). The
-     * save paths themselves validate syntax only, so a lint hit blocks the UI save but never makes
-     * the API reject scripts it previously accepted.
+     * save paths validate syntax and the language's load-time rules only (a script every runtime
+     * refuses before its first statement), so a lint hit blocks the UI save but never makes the API
+     * reject a script a host function could make valid.
      */
     public List<String> validateScriptContent(String content) {
         return ScriptLint.check(content, scriptExecutor.knownFunctionNames());
@@ -690,7 +691,7 @@ public class RunManager {
     /**
      * Stop ({@code kill} false) or kill one {@code multi} worker of a running run, as the script's
      * STOP_THREAD/KILL_THREAD would (spec v0.39.0): a worker waiting for its turn never starts, and
-     * a running one ends at its next stop point — after its {@code on stop} block unless killed.
+     * a running one ends at its next stop point — after its {@code onstop} block unless killed.
      * The run goes on. The main thread is no worker; the run is cancelled instead.
      */
     public ThreadStopOutcome stopThread(String runId, int threadId, boolean kill) {
@@ -1546,7 +1547,7 @@ public class RunManager {
             } else if (result.success) {
                 runRegistry.markCompleted(run, result.hasExplicitReturn, result.resultData);
             } else {
-                // A failed run keeps what its `on error` handler returned (spec v0.37.0).
+                // A failed run keeps what its `onerror` handler returned (spec v0.37.0).
                 runRegistry.markFailed(run, result.errorMessage, result.resultData);
                 if (cancelLatches.containsKey(attemptKey)) {
                     // A stop asked for after the error ended the handler; the run stays failed,

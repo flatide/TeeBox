@@ -554,7 +554,7 @@ public class RunRegistry {
     }
 
     /**
-     * A failed run. {@code handlerResult} is the value the script's {@code on error} handler
+     * A failed run. {@code handlerResult} is the value the script's {@code onerror} handler
      * returned (spec v0.37.0), kept as the run's result data beside {@code status: FAILED} and
      * {@code errorMessage}; null when no handler ran.
      */

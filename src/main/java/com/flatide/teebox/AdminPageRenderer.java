@@ -736,11 +736,11 @@ public class AdminPageRenderer {
     private String threadStopCallout(String notice, int threadId) {
         if ("threadStop".equals(notice)) {
             return "<div class='callout callout-warn'>Stop requested for thread #" + threadId + " &mdash; it ends at "
-                + "its next stop point, after its <code>on stop</code> block. Status updates automatically.</div>";
+                + "its next stop point, after its <code>onstop</code> block. Status updates automatically.</div>";
         }
         if ("threadKill".equals(notice)) {
             return "<div class='callout callout-warn'>Kill requested for thread #" + threadId + " &mdash; it ends at "
-                + "its next stop point, without its <code>on stop</code> block. Status updates automatically.</div>";
+                + "its next stop point, without its <code>onstop</code> block. Status updates automatically.</div>";
         }
         return "<div class='callout callout-warn'>Thread #" + threadId + " was not stopped: it had already ended, "
             + "or the run is no longer running.</div>";
@@ -2258,9 +2258,9 @@ public class AdminPageRenderer {
                 if (thread.threadId > 0 && !threadEnded(thread.state)) {
                     String base = "/admin/runs/" + urlPath(run.runId) + "/threads/" + thread.threadId;
                     sb.append("<form method='post' action='").append(base).append("/stop' style='display:inline;margin-right:4px'>");
-                    sb.append("<button type='submit' class='btn btn-sm' title='Ends the thread after its on stop block'>Stop</button></form>");
+                    sb.append("<button type='submit' class='btn btn-sm' title='Ends the thread after its onstop block'>Stop</button></form>");
                     sb.append("<form method='post' action='").append(base).append("/kill' style='display:inline'>");
-                    sb.append("<button type='submit' class='btn-danger btn-sm' title='Ends the thread without its on stop block'>Kill</button></form>");
+                    sb.append("<button type='submit' class='btn-danger btn-sm' title='Ends the thread without its onstop block'>Kill</button></form>");
                 }
                 sb.append("</td>");
             }

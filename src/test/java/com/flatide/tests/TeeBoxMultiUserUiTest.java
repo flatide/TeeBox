@@ -437,10 +437,11 @@ public class TeeBoxMultiUserUiTest {
             Assert.assertTrue("GET sample output", html.contains("output: '0 { \"c\": 1 }'"));
             Assert.assertTrue("GET highlighted as a built-in", html.contains("|HAS_KEY|GET|KEYS|"));
             // Spec v0.39.0 (engine 0.51.0): STOP_THREAD and KILL_THREAD end threads of a multi block.
-            Assert.assertTrue("STOP_THREAD documented in the panel", html.contains("sig: 'STOP_THREAD(key, ...)'"));
-            Assert.assertTrue("STOP_THREAD sample output", html.contains("output: 'stopped 3'"));
-            Assert.assertTrue("KILL_THREAD documented in the panel", html.contains("sig: 'KILL_THREAD(key, ...)'"));
-            Assert.assertTrue("KILL_THREAD sample output", html.contains("output: 'stopped {}'"));
+            // Spec v0.40.0 (engine 0.52.0): one key or an array of keys, and a reason.
+            Assert.assertTrue("STOP_THREAD documented in the panel", html.contains("sig: 'STOP_THREAD(keys, [reason])'"));
+            Assert.assertTrue("STOP_THREAD sample output", html.contains("output: 'count: enough\\nstopped 3'"));
+            Assert.assertTrue("KILL_THREAD documented in the panel", html.contains("sig: 'KILL_THREAD(keys, [reason])'"));
+            Assert.assertTrue("KILL_THREAD sample output", html.contains("output: 'stopped not needed'"));
             Assert.assertTrue("STOP_THREAD/KILL_THREAD highlighted as built-ins", html.contains("|TIME|STOP_THREAD|KILL_THREAD|"));
             Assert.assertTrue("SLEEP panel entry at spec v0.36.0", html.contains(
                     "fails: 'Runtime error if ms is not a number or is negative (spec v0.36.0).'"));

@@ -2,6 +2,32 @@
 
 All notable changes to TeeBox are documented here.
 
+## Unreleased
+
+`onerror` and `onstop` become one word each: the embedded engine moves from propertee2 0.51.0 to
+0.52.0 (spec v0.40.0).
+
+- **Embedded engine upgraded to propertee2 0.52.0** (spec v0.40.0). The handler forms are one word
+  each — `onerror failure do ... end` and `onstop how do ... end` — and the name after them receives
+  what happened: the error (`message`, `line`, `column`, `source`), or who stopped the thread
+  (`message`: `Stopped by thread 'k'`, `Stopped by the monitor`, `Stopped by the host` — a Stop
+  from the run page — or `Stopped because thread 'k' was stopped`). `_ERROR` is no longer set.
+  `on` is an ordinary name again.
+- **`STOP_THREAD(keys, [reason])` / `KILL_THREAD(keys, [reason])`:** one key or an array of keys,
+  stopped in one call, and a reason that becomes the stop's message. A stopped entry's value is
+  what the thread's `onstop` block returned, else that message — the reason, or who stopped the
+  thread (a Stop or Kill from the run page: `Stopped by the host`) — where it was `{}`.
+- **Changed for existing scripts:** `on error do` and `on stop do` are syntax errors; write
+  `onerror failure do` (and `failure.message` for `_ERROR.message`) and `onstop do`.
+  `STOP_THREAD("a", "b")` now stops `a` for the reason `"b"`: write `STOP_THREAD(["a", "b"])`.
+- **Saving refuses a script no runtime would start:** the save validation — the publisher API, the
+  admin save without the editor's pre-check, and source given to the debug console — runs the
+  language's load-time rules after the parser, so a misplaced `onerror` or `onstop`, a `break`
+  outside a loop or a `return` value on a later line is refused at save (`Line L:C - …`), as the
+  editor pre-check already did. The unknown-builtin lint still blocks only the editor's save.
+- Editor: the highlighter knows `onerror` and `onstop`, the Threads panel entries follow the
+  playground's, and the inlined browser bundle is refreshed from propertee-js `b3820bf`.
+
 ## 1.48.0
 
 **465 TeeBox tests (plus 79 admin UI script tests) green. Packaged with propertee2 0.51.0 at

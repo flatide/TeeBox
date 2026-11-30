@@ -452,7 +452,7 @@ curl -X POST $HOST/api/admin/runs/run-20260508-103022-abc/kill-tasks
 ### 3.8 Run의 스레드 하나 Stop / Kill
 
 `multi` 블록의 워커 하나를, 스크립트의 `STOP_THREAD` / `KILL_THREAD`처럼 끝냅니다(엔진 0.51.0, 스펙 v0.39.0).
-`stop`은 그 스레드 함수의 `on stop` 블록을 실행한 뒤, `kill`은 블록 없이 끝냅니다. 실행은 계속됩니다.
+`stop`은 그 스레드 함수의 `onstop` 블록을 실행한 뒤, `kill`은 블록 없이 끝냅니다. 실행은 계속됩니다.
 스레드 id는 3.5의 `threadId`입니다.
 
 ```bash

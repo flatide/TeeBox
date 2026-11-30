@@ -1376,7 +1376,7 @@ components:
           type: boolean
         resultData:
           description: >
-            Script return value (any JSON type). For a FAILED run, the value its `on error`
+            Script return value (any JSON type). For a FAILED run, the value its `onerror`
             handler returned (spec v0.37.0), or null when it has no handler.
           nullable: true
         errorMessage:

@@ -448,18 +448,18 @@ public class RunCancelTest {
         }
     }
 
-    // ===================== on error (spec v0.37.0) =====================
+    // ===================== onerror (spec v0.37.0) =====================
 
-    /** A failed run keeps what its `on error` handler returned; the error was logged before the handler's output. */
+    /** A failed run keeps what its `onerror` handler returned; the error was logged before the handler's output. */
     @Test
     public void aFailedRunKeepsItsHandlersValue() throws Exception {
         TestServer testServer = createServer(2, null);
         try {
             TeeBoxClient client = new TeeBoxClient(testServer.baseUrl, null);
             client.registerScript("handled", "1",
-                "on error do\n" +
-                "    PRINT(\"handler:\", _ERROR.message)\n" +
-                "    return {\"failed\": true, \"line\": _ERROR.line}\n" +
+                "onerror e do\n" +
+                "    PRINT(\"handler:\", e.message)\n" +
+                "    return {\"failed\": true, \"line\": e.line}\n" +
                 "end\n" +
                 "FAIL(\"boom\")\n",
                 "handled", Arrays.asList("test"), true);
@@ -493,8 +493,8 @@ public class RunCancelTest {
         try {
             TeeBoxClient client = new TeeBoxClient(testServer.baseUrl, null);
             client.registerScript("stream_bad", "1",
-                "on error do\n" +
-                "    return {\"message\": _ERROR.message}\n" +
+                "onerror e do\n" +
+                "    return {\"message\": e.message}\n" +
                 "end\n" +
                 "return STREAM_FILE(123)\n",
                 "stream bad", Arrays.asList("test"), true);
@@ -518,7 +518,7 @@ public class RunCancelTest {
         try {
             TeeBoxClient client = new TeeBoxClient(testServer.baseUrl, null);
             client.registerScript("slow_handler", "1",
-                "on error do\n" +
+                "onerror e do\n" +
                 "    PRINT(\"handler\")\n" +
                 "    SLEEP(60000)\n" +
                 "    PRINT(\"never\")\n" +
@@ -549,7 +549,7 @@ public class RunCancelTest {
         try {
             TeeBoxClient client = new TeeBoxClient(testServer.baseUrl, null);
             client.registerScript("shell_unwrap", "1",
-                "on error do\n" +
+                "onerror e do\n" +
                 "    PRINT(\"the handler does not run\")\n" +
                 "end\n" +
                 "out = UNWRAP(SHELL(\"" + testServer.script("sleep30") + "\"))\n",

@@ -251,10 +251,10 @@ public class ScriptExecutor {
         } catch (com.flatide.propertee2.runtime.ProperTeeError error) {
             // A script failure, settled by the engine when the error happened (spec v0.37.0): a stop
             // asked for before it would have made this ProperTeeAborted. When the script's
-            // `on error` handler ran, the run keeps the value the handler returned.
+            // `onerror` handler ran, the run keeps the value the handler returned.
             if (error.handled() && ValueDepth.exceeds(error.handlerResult())) {
                 // The value the handler returned is deeper than a run's values may be: not kept.
-                return ExecutionResult.scriptFailed(error.getMessage() + " (the value the 'on error' handler"
+                return ExecutionResult.scriptFailed(error.getMessage() + " (the value the 'onerror' handler"
                     + " returned is " + ValueDepth.tooDeep() + ", and was not kept)", null);
             }
             return ExecutionResult.scriptFailed(error.getMessage(),
@@ -327,7 +327,7 @@ public class ScriptExecutor {
         /** True when the run ended because the host cancelled it (never a script failure). */
         public final boolean cancelled;
         public final boolean hasExplicitReturn;
-        /** The run's result, or, after a failure, what the script's {@code on error} handler returned (or null). */
+        /** The run's result, or, after a failure, what the script's {@code onerror} handler returned (or null). */
         public final Object resultData;
         public final String errorMessage;
         /**
@@ -354,7 +354,7 @@ public class ScriptExecutor {
             return new ExecutionResult(false, false, false, null, errorMessage, false);
         }
 
-        /** The script failed; {@code handlerResult} is what its {@code on error} handler returned, or null. */
+        /** The script failed; {@code handlerResult} is what its {@code onerror} handler returned, or null. */
         public static ExecutionResult scriptFailed(String errorMessage, Object handlerResult) {
             return new ExecutionResult(false, false, false, handlerResult, errorMessage, true);
         }

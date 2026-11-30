@@ -606,7 +606,7 @@ TeeBox (Java)
 - Run 전체 kill: `POST /api/admin/runs/{runId}/kill-tasks`
 - Run의 스레드 하나 stop/kill (1.48.0, 스펙 v0.39.0): run 페이지 Threads 표의 **Stop** / **Kill** 버튼, 또는
   `POST /api/admin/runs/{runId}/threads/{threadId}/stop` (`/kill`). 스레드는 스크립트의 `STOP_THREAD` /
-  `KILL_THREAD`처럼 끝납니다 — Stop은 `on stop` 블록을 실행한 뒤, Kill은 블록 없이 — 그 스레드의 SHELL
+  `KILL_THREAD`처럼 끝납니다 — Stop은 `onstop` 블록을 실행한 뒤, Kill은 블록 없이 — 그 스레드의 SHELL
   명령은 kill되고, 실행은 계속됩니다.
 
 TeeBox는 process group kill을 우선 시도하고, 필요 시 하위 프로세스 트리를 수집하여 개별 kill하는 fallback을 수행합니다.

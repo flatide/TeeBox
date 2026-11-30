@@ -592,9 +592,11 @@ public class ScriptRegistry {
     }
 
     /**
-     * Parse-check content without saving anything. Returns the parser's error strings (empty =
-     * valid). Runs the exact parser the save paths reject with, so an editor pre-check can never
-     * disagree with the subsequent save.
+     * Check content without saving anything: the parser's errors, else the first violation of the
+     * language's load-time rules — a misplaced {@code onerror} or {@code onstop}, a {@code break}
+     * outside a loop, a {@code return} value on a later line — which every runtime refuses before
+     * the script's first statement, so such a script could never run. Returns error strings
+     * (empty = valid), in the editor pre-check's form, so the two never disagree.
      */
     public List<String> validateContent(String content) {
         List<String> errors = new ArrayList<String>();
@@ -602,7 +604,13 @@ public class ScriptRegistry {
             errors.add("content is required");
             return errors;
         }
-        ScriptParser.parse(content, errors);
+        com.flatide.propertee2.parser.ProperTeeParser.RootContext tree = ScriptParser.parse(content, errors);
+        if (tree != null && errors.isEmpty()) {
+            com.flatide.propertee2.value.TeeError refused = com.flatide.propertee2.interp.LoadChecks.firstViolation(tree);
+            if (refused != null) {
+                errors.add("Line " + refused.line() + ":" + refused.column() + " - " + refused.getMessage());
+            }
+        }
         return errors;
     }
 
