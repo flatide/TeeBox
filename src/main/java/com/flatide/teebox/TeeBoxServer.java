@@ -730,7 +730,8 @@ public class TeeBoxServer {
                 }
                 if ("GET".equals(method) && path.startsWith("/admin/runs/")) {
                     String suffix = path.substring("/admin/runs/".length());
-                    if (suffix.endsWith("/kill-tasks") || suffix.endsWith("/cancel")) {
+                    if (suffix.endsWith("/kill-tasks") || suffix.endsWith("/cancel")
+                            || ThreadAction.parse(path, "/admin/runs/") != null) {
                         writeText(exchange, HttpURLConnection.HTTP_BAD_METHOD, "Use POST");
                         return;
                     }
@@ -741,8 +742,32 @@ public class TeeBoxServer {
                     Map<String, String> query = parseQuery(exchange);
                     boolean killRequested = "1".equals(query.get("killRequested"));
                     boolean cancelRequested = "1".equals(query.get("cancelRequested"));
+                    String threadNotice = null;
+                    Integer threadNoticeId = null;
+                    for (String kind : new String[] {"threadStop", "threadKill", "threadNotStopped"}) {
+                        String id = query.get(kind);
+                        if (id != null && id.matches("\\d{1,9}")) {
+                            threadNotice = kind;
+                            threadNoticeId = Integer.valueOf(id);
+                        }
+                    }
                     writeHtml(exchange, HttpURLConnection.HTTP_OK,
-                        pageRenderer.renderRunPage(suffix, killRequested, cancelRequested));
+                        pageRenderer.renderRunPage(suffix, killRequested, cancelRequested, threadNotice, threadNoticeId));
+                    return;
+                }
+                if ("POST".equals(method) && ThreadAction.parse(path, "/admin/runs/") != null) {
+                    // Stop or kill one thread from the run page's thread table (spec v0.39.0).
+                    ThreadAction action = ThreadAction.parse(path, "/admin/runs/");
+                    if (!canModifyRun(session, action.runId)) {
+                        forbidden(exchange);
+                        return;
+                    }
+                    RunManager.ThreadStopOutcome outcome = runManager.stopThread(action.runId, action.threadId, action.kill);
+                    TeeBoxLog.info("AdminUI", (action.kill ? "Kill" : "Stop") + " of thread " + action.threadId
+                        + " of run " + action.runId + (session != null ? " by " + session.username : "") + ": " + outcome);
+                    String notice = outcome == RunManager.ThreadStopOutcome.REQUESTED
+                        ? (action.kill ? "threadKill" : "threadStop") : "threadNotStopped";
+                    redirect(exchange, "/admin/runs/" + urlPath(action.runId) + "?" + notice + "=" + action.threadId);
                     return;
                 }
                 if ("POST".equals(method) && path.startsWith("/admin/runs/") && path.endsWith("/kill-tasks")) {
@@ -1472,6 +1497,38 @@ public class TeeBoxServer {
             }
             writeJson(exchange, HttpURLConnection.HTTP_OK, detail);
             return;
+        }
+        if ("POST".equals(method) && ThreadAction.parse(path, "/api/admin/runs/") != null) {
+            // Stop or kill one multi worker of a running run (spec v0.39.0); the run goes on.
+            ThreadAction action = ThreadAction.parse(path, "/api/admin/runs/");
+            RunManager.ThreadStopOutcome outcome = runManager.stopThread(action.runId, action.threadId, action.kill);
+            switch (outcome) {
+                case REQUESTED: {
+                    Map<String, Object> result = new LinkedHashMap<String, Object>();
+                    result.put("runId", action.runId);
+                    result.put("threadId", Integer.valueOf(action.threadId));
+                    result.put("action", action.kill ? "kill" : "stop");
+                    result.put("requested", Boolean.TRUE);
+                    writeJson(exchange, HttpURLConnection.HTTP_ACCEPTED, result);
+                    return;
+                }
+                case RUN_NOT_FOUND:
+                    writeJson(exchange, HttpURLConnection.HTTP_NOT_FOUND, errorMap("Run not found"));
+                    return;
+                case THREAD_NOT_FOUND:
+                    writeJson(exchange, HttpURLConnection.HTTP_NOT_FOUND, errorMap("Thread not found"));
+                    return;
+                case MAIN_THREAD:
+                    writeJson(exchange, HttpURLConnection.HTTP_CONFLICT,
+                        errorMap("The main thread is not a multi worker; cancel the run instead"));
+                    return;
+                case THREAD_ENDED:
+                    writeJson(exchange, HttpURLConnection.HTTP_CONFLICT, errorMap("Thread has already ended"));
+                    return;
+                default:
+                    writeJson(exchange, HttpURLConnection.HTTP_CONFLICT, errorMap("Run is not running"));
+                    return;
+            }
         }
         if ("POST".equals(method) && path.startsWith("/api/admin/runs/") && path.endsWith("/kill-tasks")) {
             String runId = path.substring("/api/admin/runs/".length(), path.length() - "/kill-tasks".length());
@@ -2632,6 +2689,41 @@ public class TeeBoxServer {
             return baos.toString("UTF-8");
         } finally {
             input.close();
+        }
+    }
+
+    /** {@code <prefix><runId>/threads/<threadId>/stop} or {@code .../kill} (spec v0.39.0). */
+    static final class ThreadAction {
+        final String runId;
+        final int threadId;
+        final boolean kill;
+
+        private ThreadAction(String runId, int threadId, boolean kill) {
+            this.runId = runId;
+            this.threadId = threadId;
+            this.kill = kill;
+        }
+
+        /** The action a path names, or null when it names none. */
+        static ThreadAction parse(String path, String prefix) {
+            if (!path.startsWith(prefix)) {
+                return null;
+            }
+            String rest = path.substring(prefix.length());
+            int at = rest.lastIndexOf("/threads/");
+            if (at <= 0) {
+                return null;
+            }
+            String tail = rest.substring(at + "/threads/".length());
+            int slash = tail.indexOf('/');
+            if (slash <= 0 || !tail.substring(0, slash).matches("\\d{1,9}")) {
+                return null;
+            }
+            String verb = tail.substring(slash + 1);
+            if (!"stop".equals(verb) && !"kill".equals(verb)) {
+                return null;
+            }
+            return new ThreadAction(rest.substring(0, at), Integer.parseInt(tail.substring(0, slash)), "kill".equals(verb));
         }
     }
 

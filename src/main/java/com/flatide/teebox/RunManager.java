@@ -50,6 +50,9 @@ public class RunManager {
     // the id it has, and what was asked of one attempt must not be found by the next.
     /** Engine abort handles, registered by executeRun's onCancelHandle once the engine exists. */
     private final java.util.concurrent.ConcurrentHashMap<String, Runnable> abortHandles = new java.util.concurrent.ConcurrentHashMap<String, Runnable>();
+    /** Thread controls of running executions, registered with the abort handles (spec v0.39.0). */
+    private final java.util.concurrent.ConcurrentHashMap<String, ScriptExecutor.ThreadControl> threadControls =
+        new java.util.concurrent.ConcurrentHashMap<String, ScriptExecutor.ThreadControl>();
     /** Cancel-latch, by attempt. Set by cancelRun BEFORE acting, re-checked at handle
      *  registration and at run completion — closes every register/complete race. */
     private final java.util.concurrent.ConcurrentHashMap<String, CancelLatch> cancelLatches = new java.util.concurrent.ConcurrentHashMap<String, CancelLatch>();
@@ -679,6 +682,51 @@ public class RunManager {
      */
     public boolean cancelRunAttempt(String runId, long attempt, String reason) {
         return cancel(runId, attempt, reason);
+    }
+
+    /** What a request to stop one thread of a run found (spec v0.39.0). */
+    public enum ThreadStopOutcome { REQUESTED, RUN_NOT_FOUND, RUN_NOT_RUNNING, THREAD_NOT_FOUND, MAIN_THREAD, THREAD_ENDED }
+
+    /**
+     * Stop ({@code kill} false) or kill one {@code multi} worker of a running run, as the script's
+     * STOP_THREAD/KILL_THREAD would (spec v0.39.0): a worker waiting for its turn never starts, and
+     * a running one ends at its next stop point — after its {@code on stop} block unless killed.
+     * The run goes on. The main thread is no worker; the run is cancelled instead.
+     */
+    public ThreadStopOutcome stopThread(String runId, int threadId, boolean kill) {
+        RunInfo run = runRegistry.getRawRun(runId);
+        if (run == null) {
+            return ThreadStopOutcome.RUN_NOT_FOUND;
+        }
+        long attempt;
+        synchronized (run) {
+            if (run.status != RunStatus.RUNNING) {
+                return ThreadStopOutcome.RUN_NOT_RUNNING;
+            }
+            attempt = run.attempt;
+        }
+        boolean known = false;
+        for (RunThreadInfo thread : runRegistry.listThreads(runId)) {
+            if (thread.threadId == threadId) {
+                known = true;
+                break;
+            }
+        }
+        if (!known) {
+            return ThreadStopOutcome.THREAD_NOT_FOUND;
+        }
+        if (threadId == 0) {
+            return ThreadStopOutcome.MAIN_THREAD;
+        }
+        ScriptExecutor.ThreadControl control = threadControls.get(attemptKey(runId, attempt));
+        if (control == null) {
+            return ThreadStopOutcome.RUN_NOT_RUNNING;
+        }
+        if (!control.stopThread(threadId, kill)) {
+            return ThreadStopOutcome.THREAD_ENDED;
+        }
+        TeeBoxLog.info("RunManager", (kill ? "Kill" : "Stop") + " requested for thread " + threadId + " of run " + runId);
+        return ThreadStopOutcome.REQUESTED;
     }
 
     /** For {@link #cancel}: whichever attempt the run is at when the request first looks at it. */
@@ -1452,6 +1500,11 @@ public class RunManager {
                     }
 
                     @Override
+                    public void onThreadControl(ScriptExecutor.ThreadControl control) {
+                        threadControls.put(attemptKey, control);
+                    }
+
+                    @Override
                     public void onCancelHandle(final Runnable cancelHandle) {
                         Runnable handle = cancelHandle;
                         if (debugAttach != null) {
@@ -1538,6 +1591,7 @@ public class RunManager {
             timeout.cancel(false);
         }
         abortHandles.remove(attemptKey);
+        threadControls.remove(attemptKey);
         cancelLatches.remove(attemptKey);
         if (webhookDispatcher != null) {
             webhookDispatcher.onRunTerminal(run);

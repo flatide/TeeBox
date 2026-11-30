@@ -629,6 +629,13 @@ public class AdminPageRenderer {
     }
 
     public String renderRunPage(String runId, boolean killRequested, boolean cancelRequested) {
+        return renderRunPage(runId, killRequested, cancelRequested, null, null);
+    }
+
+    /** {@code threadNotice}: after a thread's Stop or Kill — "threadStop", "threadKill" or
+     *  "threadNotStopped" — for thread {@code threadNoticeId} (spec v0.39.0). */
+    public String renderRunPage(String runId, boolean killRequested, boolean cancelRequested,
+                                String threadNotice, Integer threadNoticeId) {
         RunInfo run = runManager.getRun(runId);
         if (run == null) {
             return renderErrorPage("Run not found", runId);
@@ -650,6 +657,9 @@ public class AdminPageRenderer {
         }
         if (cancelRequested) {
             sb.append(cancelRequestedCallout());
+        }
+        if (threadNotice != null && threadNoticeId != null) {
+            sb.append(threadStopCallout(threadNotice, threadNoticeId.intValue()));
         }
 
         sb.append("<div id='run-detail-content'>");
@@ -719,6 +729,21 @@ public class AdminPageRenderer {
     private String cancelRequestedCallout() {
         return "<div class='callout callout-warn'>Cancel requested &mdash; the run is being aborted. " +
                 "Status updates automatically; it becomes CANCELLED once the engine unwinds.</div>";
+    }
+
+    /** One-shot notice after a thread's Stop or Kill (spec v0.39.0): the thread ends at its next stop
+     *  point, so the table below may show it running until the auto-refresh catches up. */
+    private String threadStopCallout(String notice, int threadId) {
+        if ("threadStop".equals(notice)) {
+            return "<div class='callout callout-warn'>Stop requested for thread #" + threadId + " &mdash; it ends at "
+                + "its next stop point, after its <code>on stop</code> block. Status updates automatically.</div>";
+        }
+        if ("threadKill".equals(notice)) {
+            return "<div class='callout callout-warn'>Kill requested for thread #" + threadId + " &mdash; it ends at "
+                + "its next stop point, without its <code>on stop</code> block. Status updates automatically.</div>";
+        }
+        return "<div class='callout callout-warn'>Thread #" + threadId + " was not stopped: it had already ended, "
+            + "or the run is no longer running.</div>";
     }
 
     /** Shown where a run's input would be when its file could not be read (also the API's {@code inputError}). */
@@ -886,7 +911,7 @@ public class AdminPageRenderer {
         }
 
         sb.append("<div class='card'><h2>Threads (").append(threads.size()).append(")</h2>");
-        sb.append(renderThreadTable(threads));
+        sb.append(renderThreadTable(run, threads));
         sb.append("</div>");
 
         sb.append("<div class='card'><h2>Tasks (").append(tasks.size()).append(")</h2>");
@@ -2204,13 +2229,19 @@ public class AdminPageRenderer {
             "<div style='height:100%;width:" + String.format(Locale.ENGLISH, "%.1f", pct) + "%;background:" + color + ";border-radius:3px;'></div></div>";
     }
 
-    private String renderThreadTable(List<RunThreadInfo> threads) {
+    private String renderThreadTable(RunInfo run, List<RunThreadInfo> threads) {
         if (threads.isEmpty()) {
             return "<p class='empty'>No threads</p>";
         }
+        // Stop and Kill for a multi worker that has not ended, on a running run the viewer may act
+        // on (spec v0.39.0) — the run's Cancel stays the way to end the main thread.
+        boolean actions = run.status == RunStatus.RUNNING && canModifyRunId(run.runId);
         StringBuilder sb = new StringBuilder();
         sb.append("<div class='table-wrap'><table><thead><tr>");
         sb.append("<th>ID</th><th>Name</th><th>State</th><th>Parent</th><th>Key</th><th>Result</th><th>Error</th><th>Updated</th>");
+        if (actions) {
+            sb.append("<th>Actions</th>");
+        }
         sb.append("</tr></thead><tbody>");
         for (RunThreadInfo thread : threads) {
             sb.append("<tr>");
@@ -2222,10 +2253,25 @@ public class AdminPageRenderer {
             sb.append("<td>").append(escape(thread.resultSummary)).append("</td>");
             sb.append("<td>").append(escape(thread.errorMessage)).append("</td>");
             sb.append("<td class='dim'>").append(escape(formatTime(thread.updatedAt))).append("</td>");
+            if (actions) {
+                sb.append("<td>");
+                if (thread.threadId > 0 && !threadEnded(thread.state)) {
+                    String base = "/admin/runs/" + urlPath(run.runId) + "/threads/" + thread.threadId;
+                    sb.append("<form method='post' action='").append(base).append("/stop' style='display:inline;margin-right:4px'>");
+                    sb.append("<button type='submit' class='btn btn-sm' title='Ends the thread after its on stop block'>Stop</button></form>");
+                    sb.append("<form method='post' action='").append(base).append("/kill' style='display:inline'>");
+                    sb.append("<button type='submit' class='btn-danger btn-sm' title='Ends the thread without its on stop block'>Kill</button></form>");
+                }
+                sb.append("</td>");
+            }
             sb.append("</tr>");
         }
         sb.append("</tbody></table></div>");
         return sb.toString();
+    }
+
+    private static boolean threadEnded(String state) {
+        return "COMPLETED".equals(state) || "ERROR".equals(state) || "STOPPED".equals(state);
     }
 
     private String renderRunStatusWithTaskWarnings(RunInfo run, List<String> taskStatuses) {
@@ -2566,7 +2612,7 @@ public class AdminPageRenderer {
             if ("running".equals(lower)) css = "badge badge-running";
             else if ("completed".equals(lower) || "done".equals(lower)) css = "badge badge-completed";
             else if ("error".equals(lower) || "failed".equals(lower)) css = "badge badge-error";
-            else if ("killed".equals(lower) || "cancelled".equals(lower)) css = "badge badge-killed";
+            else if ("killed".equals(lower) || "cancelled".equals(lower) || "stopped".equals(lower)) css = "badge badge-killed";
             else if ("queued".equals(lower) || "pending".equals(lower)) css = "badge badge-queued";
             else if ("paused".equals(lower)) css = "badge badge-blocked";
             else if ("ended".equals(lower)) css = "badge badge-terminal";

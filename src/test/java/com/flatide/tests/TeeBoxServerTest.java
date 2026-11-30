@@ -1382,6 +1382,138 @@ public class TeeBoxServerTest {
     }
 
     @Test
+    public void serverShouldStopAThreadAndKillItsCommand() throws Exception {
+        // Spec v0.39.0 (engine 0.51.0): STOP_THREAD ends another thread of the block. Its SHELL
+        // command is killed, its function's `on stop` block runs, and what the block returns is
+        // the entry's value; the run goes on and completes. The thread list shows it STOPPED.
+        TestServer testServer = createServer();
+        try {
+            TeeBoxClient client = new TeeBoxClient(testServer.baseUrl, null);
+            client.registerScript(
+                "stopper",
+                "1",
+                "function job() do\n" +
+                "    r = SHELL(\"sleep 30\")\n" +
+                "    on stop do\n" +
+                "        return \"cleaned up\"\n" +
+                "    end\n" +
+                "end\n" +
+                "function boss() do\n" +
+                "    SLEEP(300)\n" +
+                "    STOP_THREAD(\"job\")\n" +
+                "    return \"boss\"\n" +
+                "end\n" +
+                "t0 = MILTIME()\n" +
+                "multi r do\n" +
+                "    thread job: job()\n" +
+                "    thread boss: boss()\n" +
+                "end\n" +
+                "return {\"status\": r.job.status, \"value\": r.job.value, \"fast\": MILTIME() - t0 < 10000}\n",
+                "stop thread test",
+                Arrays.asList("test"),
+                true
+            );
+            String runId = (String) client.submitRun("stopper", null, new LinkedHashMap<String, Object>()).get("runId");
+            Assert.assertEquals("COMPLETED", client.waitForRunTerminal(runId, 15000L).get("status"));
+            @SuppressWarnings("unchecked")
+            Map<String, Object> resultData = (Map<String, Object>) client.getRunResult(runId).get("resultData");
+            Assert.assertEquals("stopped", resultData.get("status"));
+            Assert.assertEquals("cleaned up", resultData.get("value"));
+            Assert.assertEquals("the command was killed, not waited for", Boolean.TRUE, resultData.get("fast"));
+
+            Map<String, String> states = new LinkedHashMap<String, String>();
+            for (Map<String, Object> thread : getJsonList(testServer.baseUrl + "/api/admin/runs/" + runId + "/threads", 200)) {
+                if (thread.get("resultKeyName") != null) {
+                    states.put((String) thread.get("resultKeyName"), (String) thread.get("state"));
+                }
+            }
+            Assert.assertEquals("STOPPED", states.get("job"));
+            Assert.assertEquals("COMPLETED", states.get("boss"));
+            List<Map<String, Object>> tasks = getJsonList(testServer.baseUrl + "/api/admin/runs/" + runId + "/tasks", 200);
+            Assert.assertEquals(1, tasks.size());
+            Assert.assertEquals(Boolean.FALSE, tasks.get(0).get("alive"));
+        } finally {
+            testServer.close();
+        }
+    }
+
+    @Test
+    public void serverShouldStopOrKillOneThreadFromTheThreadTable() throws Exception {
+        // Spec v0.39.0 (engine 0.51.0): the run page's thread table stops or kills one multi
+        // worker, as the script's STOP_THREAD/KILL_THREAD would — Stop after its `on stop` block,
+        // Kill without it — and the run goes on and completes. The main thread has no buttons.
+        TestServer testServer = createServer();
+        try {
+            TeeBoxClient client = new TeeBoxClient(testServer.baseUrl, null);
+            client.registerScript(
+                "threads",
+                "1",
+                "function w(name) do\n" +
+                "    SLEEP(20000)\n" +
+                "    on stop do\n" +
+                "        return name + \" cleaned up\"\n" +
+                "    end\n" +
+                "end\n" +
+                "multi r do\n" +
+                "    thread a: w(\"a\")\n" +
+                "    thread b: w(\"b\")\n" +
+                "end\n" +
+                "return {\"a\": r.a.status, \"av\": r.a.value, \"b\": r.b.status, \"bv\": r.b.value}\n",
+                "thread table test",
+                Arrays.asList("test"),
+                true
+            );
+            String runId = (String) client.submitRun("threads", null, new LinkedHashMap<String, Object>()).get("runId");
+            String base = testServer.baseUrl;
+            Map<String, Integer> ids = new LinkedHashMap<String, Integer>();
+            long deadline = System.currentTimeMillis() + 10000L;
+            while (ids.size() < 2 && System.currentTimeMillis() < deadline) {
+                Thread.sleep(50);
+                ids.clear();
+                for (Map<String, Object> thread : getJsonList(base + "/api/admin/runs/" + runId + "/threads", 200)) {
+                    if (thread.get("resultKeyName") != null) {
+                        ids.put((String) thread.get("resultKeyName"), Integer.valueOf(((Number) thread.get("threadId")).intValue()));
+                    }
+                }
+            }
+            Thread.sleep(300);   // both workers are in their SLEEP: a stop runs the `on stop` block
+            int a = ids.get("a").intValue();
+            int b = ids.get("b").intValue();
+
+            String page = getHtml(base + "/admin/runs/" + runId, 200);
+            Assert.assertTrue(page.contains("action='/admin/runs/" + runId + "/threads/" + a + "/stop'"));
+            Assert.assertTrue(page.contains("action='/admin/runs/" + runId + "/threads/" + b + "/kill'"));
+            Assert.assertFalse("the main thread has no buttons", page.contains("/threads/0/"));
+
+            assertStatus(base + "/api/admin/runs/" + runId + "/threads/0/stop", "POST", null, null, 409);
+            assertStatus(base + "/api/admin/runs/" + runId + "/threads/999/stop", "POST", null, null, 404);
+            assertStatus(base + "/api/admin/runs/no-such-run/threads/1/stop", "POST", null, null, 404);
+            assertStatus(base + "/admin/runs/" + runId + "/threads/" + a + "/stop", "GET", null, null, 405);
+
+            Map<String, Object> stopped = postJson(base + "/api/admin/runs/" + runId + "/threads/" + a + "/stop",
+                new LinkedHashMap<String, Object>(), 202);
+            Assert.assertEquals("stop", stopped.get("action"));
+            String location = postExpectingRedirect(base + "/admin/runs/" + runId + "/threads/" + b + "/kill");
+            Assert.assertEquals("/admin/runs/" + runId + "?threadKill=" + b, location);
+            Assert.assertTrue(getHtml(base + location, 200).contains("Kill requested for thread #" + b));
+
+            Assert.assertEquals("COMPLETED", client.waitForRunTerminal(runId, 15000L).get("status"));
+            @SuppressWarnings("unchecked")
+            Map<String, Object> resultData = (Map<String, Object>) client.getRunResult(runId).get("resultData");
+            Assert.assertEquals("stopped", resultData.get("a"));
+            Assert.assertEquals("a cleaned up", resultData.get("av"));
+            Assert.assertEquals("stopped", resultData.get("b"));
+            Assert.assertEquals(0, ((Map<?, ?>) resultData.get("bv")).size());
+
+            assertStatus(base + "/api/admin/runs/" + runId + "/threads/" + a + "/stop", "POST", null, null, 409);
+            Assert.assertFalse("no buttons once the run has ended",
+                getHtml(base + "/admin/runs/" + runId, 200).contains("/threads/" + a + "/stop"));
+        } finally {
+            testServer.close();
+        }
+    }
+
+    @Test
     public void serverShouldKeepPrintfLinesAndRoundToDigits() throws Exception {
         // Spec v0.30.0 (engine 0.39.0): PRINTF writes one line to the run's stdout, as PRINT does;
         // FORMAT returns that text; ROUND/TRUNC with digits round the digits PRINT shows. Spec

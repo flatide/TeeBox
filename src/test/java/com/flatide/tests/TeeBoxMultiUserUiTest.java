@@ -436,6 +436,12 @@ public class TeeBoxMultiUserUiTest {
             Assert.assertTrue("GET documented in the panel", html.contains("sig: 'GET(obj, key, ...)'"));
             Assert.assertTrue("GET sample output", html.contains("output: '0 { \"c\": 1 }'"));
             Assert.assertTrue("GET highlighted as a built-in", html.contains("|HAS_KEY|GET|KEYS|"));
+            // Spec v0.39.0 (engine 0.51.0): STOP_THREAD and KILL_THREAD end threads of a multi block.
+            Assert.assertTrue("STOP_THREAD documented in the panel", html.contains("sig: 'STOP_THREAD(key, ...)'"));
+            Assert.assertTrue("STOP_THREAD sample output", html.contains("output: 'stopped 3'"));
+            Assert.assertTrue("KILL_THREAD documented in the panel", html.contains("sig: 'KILL_THREAD(key, ...)'"));
+            Assert.assertTrue("KILL_THREAD sample output", html.contains("output: 'stopped {}'"));
+            Assert.assertTrue("STOP_THREAD/KILL_THREAD highlighted as built-ins", html.contains("|TIME|STOP_THREAD|KILL_THREAD|"));
             Assert.assertTrue("SLEEP panel entry at spec v0.36.0", html.contains(
                     "fails: 'Runtime error if ms is not a number or is negative (spec v0.36.0).'"));
             // Spec v0.33.0 (engine 0.42.0): integers run to ±9,007,199,254,740,991.
@@ -1010,6 +1016,10 @@ public class TeeBoxMultiUserUiTest {
                     "/admin/runs/" + uiRunId + "/kill-tasks", "", bob));
             assertForbidden("bob cannot cancel alice's UI run", postForm(base,
                     "/admin/runs/" + uiRunId + "/cancel", "", bob));
+            assertForbidden("bob cannot stop a thread of alice's UI run", postForm(base,
+                    "/admin/runs/" + uiRunId + "/threads/1/stop", "", bob));
+            assertForbidden("bob cannot kill a thread of alice's UI run", postForm(base,
+                    "/admin/runs/" + uiRunId + "/threads/1/kill", "", bob));
             assertRedirect("alice kills her own UI run", postForm(base,
                     "/admin/runs/" + uiRunId + "/kill-tasks", "", alice));
 
@@ -1026,6 +1036,8 @@ public class TeeBoxMultiUserUiTest {
                     postForm(base, "/admin/runs/" + apiRunId + "/kill-tasks", "", alice));
             assertForbidden("alice cannot cancel the API run either",
                     postForm(base, "/admin/runs/" + apiRunId + "/cancel", "", alice));
+            assertForbidden("alice cannot stop a thread of the API run either",
+                    postForm(base, "/admin/runs/" + apiRunId + "/threads/1/stop", "", alice));
             assertRedirect("admin kills the API run", postForm(base,
                     "/admin/runs/" + apiRunId + "/kill-tasks", "", admin));
 

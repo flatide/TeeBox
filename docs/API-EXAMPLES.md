@@ -449,7 +449,21 @@ curl $HOST/api/admin/runs/run-20260508-103022-abc/tasks
 curl -X POST $HOST/api/admin/runs/run-20260508-103022-abc/kill-tasks
 ```
 
-### 3.8 Task 목록
+### 3.8 Run의 스레드 하나 Stop / Kill
+
+`multi` 블록의 워커 하나를, 스크립트의 `STOP_THREAD` / `KILL_THREAD`처럼 끝냅니다(엔진 0.51.0, 스펙 v0.39.0).
+`stop`은 그 스레드 함수의 `on stop` 블록을 실행한 뒤, `kill`은 블록 없이 끝냅니다. 실행은 계속됩니다.
+스레드 id는 3.5의 `threadId`입니다.
+
+```bash
+curl -X POST $HOST/api/admin/runs/run-20260508-103022-abc/threads/2/stop
+curl -X POST $HOST/api/admin/runs/run-20260508-103022-abc/threads/2/kill
+```
+
+202 `{"runId": ..., "threadId": 2, "action": "stop", "requested": true}`. 없는 run이나 스레드는 404,
+이미 끝난 스레드·실행 중이 아닌 run·메인 스레드(0 — run 취소를 쓰세요)는 409입니다.
+
+### 3.9 Task 목록
 
 ```bash
 curl $HOST/api/admin/tasks
@@ -458,19 +472,19 @@ curl $HOST/api/admin/tasks
 curl "$HOST/api/admin/tasks?runId=run-xxx&status=RUNNING"
 ```
 
-### 3.9 Task 상세
+### 3.10 Task 상세
 
 ```bash
 curl $HOST/api/admin/tasks/task-20260508-103030-xyz
 ```
 
-### 3.10 Task Kill
+### 3.11 Task Kill
 
 ```bash
 curl -X POST $HOST/api/admin/tasks/task-20260508-103030-xyz/kill
 ```
 
-### 3.11 Graceful Shutdown 시작
+### 3.12 Graceful Shutdown 시작
 
 ```bash
 # 기본 5분 타임아웃
@@ -484,7 +498,7 @@ curl -X POST $HOST/api/admin/shutdown \
   -d '{"maxWaitMs": 600000}'
 ```
 
-### 3.12 Drain 상태 조회
+### 3.13 Drain 상태 조회
 
 ```bash
 curl $HOST/api/admin/drain-status

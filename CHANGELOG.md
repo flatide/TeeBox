@@ -2,6 +2,33 @@
 
 All notable changes to TeeBox are documented here.
 
+## Unreleased
+
+Stopping one thread: the embedded engine moves from propertee2 0.50.0 to 0.51.0 (spec v0.39.0).
+
+- **Embedded engine upgraded to propertee2 0.51.0** (spec v0.39.0). A thread of a `multi` block
+  can end others: `STOP_THREAD(key, ...)`, in a worker or a monitor, ends a thread waiting for its
+  turn under `limit` before it starts, and a running one at its next stop point — a `SLEEP` at
+  once, a `SHELL` command killed through TeeBox's task runner — after its function's
+  `on stop do ... end` block, which runs in the function's scope as the stop left it.
+  `KILL_THREAD(key, ...)` ends them without the block. The entry reads `"stopped"`, `ok` false,
+  with what the block returned. A run's Cancel is unchanged: it ends every thread at once and runs
+  no `on stop` block.
+- **Thread list:** a stopped thread shows as `STOPPED` — on the run page with the killed badge,
+  on the debug page, and in `GET /api/admin/runs/{id}/threads`.
+- **Stop and Kill one thread:** the run page's Threads table has **Stop** and **Kill** buttons for
+  each `multi` worker that has not ended, while the run is running, for whoever may cancel the run.
+  They do what the script's `STOP_THREAD` / `KILL_THREAD` do — Stop after the thread's `on stop`
+  block, Kill without it; its SHELL command is killed — and the run goes on. Admin API:
+  `POST /api/admin/runs/{runId}/threads/{threadId}/stop` (or `/kill`) → 202; 404 for an unknown run
+  or thread; 409 when the thread has ended, the run is not running, or it is the main thread
+  (cancel the run instead).
+- **Changed for existing scripts:** `on` followed by a word other than `error` or `stop` is refused
+  with `Expected 'error' or 'stop' after 'on'` (it was `Expected 'error' after 'on'`).
+- The editor's built-in panel documents `STOP_THREAD` and `KILL_THREAD` with their sample outputs,
+  the highlighter knows them, and the inlined browser bundle is refreshed from propertee-js
+  `755d9e4`, so the editor's pre-check knows where `on stop` may stand.
+
 ## 1.47.0
 
 **463 TeeBox tests (plus 79 admin UI script tests) green. Packaged with propertee2 0.50.0 at

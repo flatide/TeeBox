@@ -209,6 +209,12 @@ public class ScriptExecutor {
                         running.abort();
                     }
                 });
+                callbacks.onThreadControl(new ThreadControl() {
+                    @Override
+                    public boolean stopThread(int threadId, boolean kill) {
+                        return running.stopThread(threadId, kill);
+                    }
+                });
             }
             Scheduler scheduler = new Scheduler(visitor, callbacks != null ? new CallbackSchedulerListener(callbacks) : null);
             ProperTeeInterpreter.RootStepper mainStepper = visitor.createRootStepper(tree);
@@ -280,6 +286,14 @@ public class ScriptExecutor {
             : "The result contains " + found.number() + " at " + found.path() + ", which JSON cannot represent";
     }
 
+    /** Stops or kills one {@code multi} worker of a running execution, as the script's
+     *  STOP_THREAD/KILL_THREAD would (engine 0.51.0, spec v0.39.0). Thread-safe. */
+    public interface ThreadControl {
+        /** True when the request was taken; false when that worker has ended, is the main thread
+         *  or is unknown. */
+        boolean stopThread(int threadId, boolean kill);
+    }
+
     public interface Callbacks {
         void onStdout(String line);
         void onStderr(String line);
@@ -291,6 +305,10 @@ public class ScriptExecutor {
          *  any thread). Delivered once the engine exists, before the run starts; hosts store it to
          *  implement run cancel. Default: ignored, so existing Callbacks impls keep compiling. */
         default void onCancelHandle(Runnable cancelHandle) { }
+
+        /** Receives the run's thread control (spec v0.39.0), with {@link #onCancelHandle}: it stops
+         *  or kills one multi worker. Default: ignored. */
+        default void onThreadControl(ThreadControl control) { }
 
         /** Debug runs only: receives the engine's live breakpoint set (1-based lines; concurrent,
          *  mutable before and mid-run) once the engine exists, before the run starts and before
