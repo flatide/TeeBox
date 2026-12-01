@@ -2,6 +2,21 @@
 
 All notable changes to TeeBox are documented here.
 
+## Unreleased
+
+A thread's own stop is no longer lost when its function returns: the embedded engine moves from
+propertee2 0.52.0 to 0.52.1 (spec v0.40.0, a rule stated after 0.52.0; no new spec version).
+
+- **Embedded engine upgraded to propertee2 0.52.1.** The end of a thread's function, and of its
+  `onstop` block, is a stop point. A stop a thread asked for itself in its last statement or in
+  its `return` — `return STOP_THREAD("me", "giving up")`, `data = load() otherwise return
+  STOP_THREAD("me", "no input")` — ended the entry `"done"` (`ok` true) with no reason and no
+  `onstop` block; it now ends `"stopped"` with the reason, and what the function returned is
+  dropped. `thread a: STOP_THREAD("a")` ends stopped too, and an `onstop` block that kills its own
+  thread in its `return` leaves the STOP's message. A Stop or Kill from the run page, and stops
+  from other threads or the monitor, were never lost.
+- Editor: the inlined browser bundle is refreshed from propertee-js `661c3f0`.
+
 ## 1.49.0
 
 **466 TeeBox tests (plus 79 admin UI script tests) green. Packaged with propertee2 0.52.0 at
