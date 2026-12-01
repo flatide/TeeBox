@@ -2,7 +2,10 @@
 
 All notable changes to TeeBox are documented here.
 
-## Unreleased
+## 1.49.1
+
+**466 TeeBox tests (plus 79 admin UI script tests) green. Packaged with propertee2 0.52.1 at
+`3dbd32329a10`.**
 
 A thread's own stop is no longer lost when its function returns: the embedded engine moves from
 propertee2 0.52.0 to 0.52.1 (spec v0.40.0, a rule stated after 0.52.0; no new spec version).
