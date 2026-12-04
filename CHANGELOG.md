@@ -2,6 +2,26 @@
 
 All notable changes to TeeBox are documented here.
 
+## Unreleased
+
+`null` is the empty object: the embedded engine moves from propertee2 0.52.1 to 0.53.0 (spec
+v0.41.0). Breaking for scripts that told `null` and `{}` apart.
+
+- **Embedded engine upgraded to propertee2 0.53.0.** `null` is no longer a seventh type but the
+  empty object `{}`, written the way JSON writes it. A script treats the two alike — `null == {}`
+  is `true`, `TYPE_OF(null)` is `"object"`, `LEN(null)` is `0`, a loop over it runs zero times,
+  and a member can be written into it — so data read from JSON needs no check for `null` before
+  it is used. Only how the value is written differs: a run's result, an input and a webhook
+  payload still carry `null` where the script or the data had `null`, and `{}` where it had `{}`.
+  Nothing fails at load. Look for `x == null`, now `true` for `{}` too; `TYPE_OF(x) == "null"`,
+  never `true`; and a script that relied on an error to stop at a `null`. To tell the two apart a
+  script asks `JSON_FORMAT(x) == "null"`.
+- **No change in what TeeBox stores or serves.** The engine's `JsonNull.NULL` is now an empty
+  `Map` to Java, and still the one object: `JsonNullGsonAdapter` writes it as JSON `null` as
+  before, and results, inputs and stored runs keep their `null`s.
+- Editor: the `TYPE_OF` help no longer lists `"null"`, and the inlined browser bundle is refreshed
+  from propertee-js `8ca3dcd`.
+
 ## 1.49.1
 
 **466 TeeBox tests (plus 79 admin UI script tests) green. Packaged with propertee2 0.52.1 at

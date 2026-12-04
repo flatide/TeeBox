@@ -273,9 +273,9 @@ public class TeeBoxServerTest {
 
     @Test
     public void firstClassNullInResultSerializesAsJsonNullNotEmptyObject() throws Exception {
-        // ProperTee's first-class null (spec v0.8.0) is null != {}. The engine's JsonNull singleton must
-        // reach API consumers as JSON null, not {} (which means "absence") — a lossless-round-trip fix at
-        // the host serialization boundary (JsonNullGsonAdapter), not in the language.
+        // ProperTee's null is the empty object written `null` (spec v0.41.0): equal to {} in a script,
+        // but written differently. The engine's JsonNull singleton must reach API consumers as JSON null,
+        // not {} — a lossless-round-trip fix at the host serialization boundary (JsonNullGsonAdapter).
         TestServer testServer = createServer();
         try {
             TeeBoxClient client = new TeeBoxClient(testServer.baseUrl, null);

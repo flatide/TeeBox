@@ -21,7 +21,7 @@ import java.util.Map;
  * Disk round-trip fidelity of {@code resultData}: what the engine produced must read back identical
  * after a save/load cycle (i.e. across a server restart). Two corruptions guarded here:
  * <ul>
- *   <li>the engine's first-class {@code null} ({@link JsonNull#NULL}, spec v0.8.0 — {@code null != {}})
+ *   <li>the engine's {@code null} ({@link JsonNull#NULL} — the empty object written {@code null}, spec v0.41.0)
  *       must survive as itself, not collapse to a Java null (key silently dropped when served) or
  *       to {@code {}} ("absence");</li>
  *   <li>numbers must keep their engine shape — Gson's generic Object mapping turns every number into

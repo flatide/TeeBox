@@ -39,10 +39,10 @@ public class RunInputShapeTest {
 
     private static final String SCRIPT =
         "return {\n"
-        + "    \"nilType\": TYPE_OF(_PROPS.nil),\n"
+        + "    \"nilText\": JSON_FORMAT(_PROPS.nil),\n"
         + "    \"nilIsNull\": _PROPS.nil == null,\n"
         + "    \"hasNil\": HAS_KEY(_PROPS, \"nil\"),\n"
-        + "    \"inList\": TYPE_OF(_PROPS.list.2),\n"
+        + "    \"inListText\": JSON_FORMAT(_PROPS.list.2),\n"
         + "    \"inObject\": _PROPS.nested.inner == null,\n"
         + "    \"n\": TO_STRING(_PROPS.n),\n"
         + "    \"big\": TO_STRING(_PROPS.big),\n"
@@ -65,10 +65,10 @@ public class RunInputShapeTest {
             waitFor(baseUrl, runId, "\"status\": \"COMPLETED\"");
 
             Map<String, Object> expected = new LinkedHashMap<String, Object>();
-            expected.put("nilType", "null");
+            expected.put("nilText", "null");       // still written null: {} would be "{}" (spec v0.41.0)
             expected.put("nilIsNull", Boolean.TRUE);
             expected.put("hasNil", Boolean.TRUE);
-            expected.put("inList", "null");
+            expected.put("inListText", "null");
             expected.put("inObject", Boolean.TRUE);
             expected.put("n", "5");
             expected.put("big", "5000000000");

@@ -8,14 +8,15 @@ import com.google.gson.stream.JsonWriter;
 import java.io.IOException;
 
 /**
- * Serializes the ProperTee engine's first-class {@code null} singleton ({@link JsonNull#NULL}) as JSON
- * {@code null}, preserving the language's {@code null != {}} distinction (spec v0.8.0) across the TeeBox
- * host boundary.
+ * Serializes the ProperTee engine's {@code null} singleton ({@link JsonNull#NULL}) as JSON
+ * {@code null}, so that what a script wrote as {@code null} is still {@code null} across the TeeBox
+ * host boundary. Since spec v0.41.0 a script treats {@code null} and {@code {}} alike, and only how
+ * each is written differs; that difference is what this keeps.
  *
- * <p>Without this, Gson has no adapter for the engine's fieldless {@code JsonNull} class and reflects it
- * into {@code {}} — silently turning a script's explicit {@code null} (a returned value, or a value
- * nested in {@code resultData} like {@code {"coupon": null}}) into {@code {}}, which in ProperTee means
- * "absence". That breaks lossless JSON round-trips for API/webhook consumers.
+ * <p>Without this, Gson writes the singleton as what it is to Java — an empty {@code Map} since
+ * propertee2 0.53.0 — silently turning a script's explicit {@code null} (a returned value, or a value
+ * nested in {@code resultData} like {@code {"coupon": null}}) into {@code {}}. That breaks lossless
+ * JSON round-trips for API/webhook consumers.
  *
  * <p>It flips {@code serializeNulls} on <em>only</em> while writing this one value, so a genuine Java
  * {@code null} field elsewhere in the same response is still omitted exactly as before — no global

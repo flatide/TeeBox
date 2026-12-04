@@ -221,8 +221,8 @@ public class ScriptExecutor {
             Object result = scheduler.run(mainStepper);
             // Resolve the run's result value. ProperTee has "no implicit null" — absence is {} (an empty
             // object), never null — so a script that neither returns nor sets a `result` variable yields
-            // {} here, exactly like `return` / `return {}`. (An explicit `return null` still produces the
-            // first-class null value; that is a deliberate value, not absence.)
+            // {} here, exactly like `return` / `return {}`. (An explicit `return null` is the same empty
+            // object to a script, spec v0.41.0, but it stays written null in the result.)
             Object outputData;
             if (mainStepper.hasExplicitReturn() || visitor.variables.containsKey("result")) {
                 Object value = mainStepper.hasExplicitReturn() ? result : visitor.variables.get("result");
