@@ -35,7 +35,7 @@ import com.flatide.teebox.client.TeeBoxClient;
 Build the jar from the TeeBox repository.
 
 ```bash
-./gradlew clientJar          # → build/libs/teebox-client-<version>.jar  (e.g. teebox-client-1.49.1.jar)
+./gradlew clientJar          # → build/libs/teebox-client-<version>.jar  (e.g. teebox-client-1.50.0.jar)
 ./gradlew clientSourcesJar   # (optional) sources jar for IDE source attachment
 ```
 
@@ -49,7 +49,7 @@ Example of adding the jar to the host build:
 ```groovy
 // Gradle
 dependencies {
-    implementation files('libs/teebox-client-1.49.1.jar')
+    implementation files('libs/teebox-client-1.50.0.jar')
 }
 ```
 
@@ -58,7 +58,7 @@ dependencies {
 <dependency>
   <groupId>com.flatide</groupId>
   <artifactId>teebox-client</artifactId>
-  <version>1.49.1</version>
+  <version>1.50.0</version>
 </dependency>
 ```
 
@@ -597,7 +597,7 @@ The `result` value per case (live-verified with the demos `demo/teebox/06_run_en
 { "status": "done", "ok": true, "value": {} }   // {} = ProperTee's "no value" (absence)
 ```
 
-**8) A value carrying first-class `null` (1.10.0/1.10.1)**
+**8) A value carrying `null` (1.10.0/1.10.1)**
 
 ```jsonc
 { "status": "done", "ok": true,
@@ -607,6 +607,10 @@ The `result` value per case (live-verified with the demos `demo/teebox/06_run_en
 
 > In the client Map a JSON `null` shows up as a Java `null` with the key kept — `containsKey("coupon")`
 > is `true`, `get("coupon")` is `null` — distinct from `{}` (absence, an empty Map).
+>
+> Since 1.50.0 (spec v0.41.0) a script treats `null` and `{}` as the same value — `null == {}` is
+> `true` there — and only how each is written differs. The result still carries each as the script
+> or its data wrote it, so this case and case 7 are unchanged for a client.
 
 **9) A `STREAM_FILE` result** — `value` carries the redacted descriptor
 (`{stream:true, contentType, size}`); fetch the actual bytes with `streamRunResult`.

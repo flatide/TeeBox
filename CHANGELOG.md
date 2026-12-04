@@ -2,7 +2,10 @@
 
 All notable changes to TeeBox are documented here.
 
-## Unreleased
+## 1.50.0
+
+**466 TeeBox tests (plus 79 admin UI script tests) green. Packaged with propertee2 0.53.0 at
+`227e36d5bec5`.**
 
 `null` is the empty object: the embedded engine moves from propertee2 0.52.1 to 0.53.0 (spec
 v0.41.0). Breaking for scripts that told `null` and `{}` apart.

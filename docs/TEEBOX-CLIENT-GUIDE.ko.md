@@ -35,7 +35,7 @@ import com.flatide.teebox.client.TeeBoxClient;
 TeeBox 저장소에서 jar 를 빌드합니다.
 
 ```bash
-./gradlew clientJar          # → build/libs/teebox-client-<버전>.jar  (예: teebox-client-1.49.1.jar)
+./gradlew clientJar          # → build/libs/teebox-client-<버전>.jar  (예: teebox-client-1.50.0.jar)
 ./gradlew clientSourcesJar   # (선택) IDE 소스 첨부용 sources jar
 ```
 
@@ -49,7 +49,7 @@ TeeBox 저장소에서 jar 를 빌드합니다.
 ```groovy
 // Gradle
 dependencies {
-    implementation files('libs/teebox-client-1.49.1.jar')
+    implementation files('libs/teebox-client-1.50.0.jar')
 }
 ```
 
@@ -58,7 +58,7 @@ dependencies {
 <dependency>
   <groupId>com.flatide</groupId>
   <artifactId>teebox-client</artifactId>
-  <version>1.49.1</version>
+  <version>1.50.0</version>
 </dependency>
 ```
 
@@ -596,7 +596,7 @@ if (Boolean.TRUE.equals(env.get("ok"))) {
 { "status": "done", "ok": true, "value": {} }   // {} = ProperTee 의 "값 없음"(absence)
 ```
 
-**8) 값에 first-class `null` 포함 (1.10.0/1.10.1)**
+**8) 값에 `null` 포함 (1.10.0/1.10.1)**
 
 ```jsonc
 { "status": "done", "ok": true,
@@ -607,6 +607,10 @@ if (Boolean.TRUE.equals(env.get("ok"))) {
 > 클라이언트 Map 에서는 JSON `null` 이 Java `null` 로 나타납니다 — 키는 유지되므로
 > `containsKey("coupon")` 은 `true`, `get("coupon")` 은 `null` 입니다. `{}`(absence, 빈 Map)와
 > 구분됩니다.
+>
+> 1.50.0(스펙 v0.41.0)부터 스크립트 안에서는 `null` 과 `{}` 가 같은 값입니다 — 거기서는
+> `null == {}` 가 `true` 이고, 쓰이는 모양만 다릅니다. 결과에는 스크립트나 데이터가 쓴 모양
+> 그대로 실리므로, 클라이언트 쪽에서 이 경우와 7번 경우는 달라지지 않습니다.
 
 **9) `STREAM_FILE` 결과** — `value` 에는 redact 된 디스크립터(`{stream:true, contentType, size}`)가
 실립니다. 실제 바이트는 `streamRunResult` 로 받으세요.
