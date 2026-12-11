@@ -2,7 +2,10 @@
 
 All notable changes to TeeBox are documented here.
 
-## Unreleased
+## 1.51.1
+
+**472 TeeBox tests (plus 79 admin UI script tests) green. Packaged with propertee2 0.54.0 at
+`622ce4b78071`, as 1.51.0 was.**
 
 - **A submit that names no previous run no longer waits on other submits' disk writes.** 1.51.0
   wrote every new run's first record while holding the lock that admits runs, so submits went one
