@@ -2,6 +2,15 @@
 
 All notable changes to TeeBox are documented here.
 
+## 1.51.2
+
+- When TeeBox has no record of the ID in `X-TeeBox-Previous-Run-Id`, it accepts the submission
+  as an independent run and returns HTTP 202 with a new `runId`. This includes runs removed by
+  retention. Each submission using the missing ID creates its own run under either duplicate
+  policy. Use the newly returned ID to guard the next submission for the job.
+- Existing Java clients can use this behavior by updating the server. The server JAR embeds
+  propertee2 0.55.0 at `85cf487ac314`.
+
 ## 1.51.1
 
 **472 TeeBox tests (plus 79 admin UI script tests) green. Packaged with propertee2 0.54.0 at
