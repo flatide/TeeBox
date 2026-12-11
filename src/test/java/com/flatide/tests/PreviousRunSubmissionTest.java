@@ -280,6 +280,41 @@ public class PreviousRunSubmissionTest {
         }
     }
 
+    /**
+     * Only a guarded submit writes its first record under the admission lock: an independent one is
+     * on disk while the lock is held elsewhere, and both are admitted once it is released.
+     */
+    @Test
+    public void onlyAGuardedSubmitRegistersUnderTheAdmissionLock() throws Exception {
+        RunManager manager = new RunManager(Files.createTempDirectory("previous-run-lock").toFile(), 2);
+        try (var submitter = Executors.newFixedThreadPool(2)) {
+            manager.registerScriptVersion("s", "1", QUICK, null, List.of(), true);
+            String first = manager.submit(request("1", null)).runId;
+            awaitStatus(manager, first, RunStatus.COMPLETED);
+            java.lang.reflect.Field field = RunManager.class.getDeclaredField("lifecycleLock");
+            field.setAccessible(true);
+            Object lock = field.get(manager);
+            Future<RunInfo> independent;
+            Future<RunInfo> guarded;
+            synchronized (lock) {
+                independent = submitter.submit(() -> manager.submit(request("1", null)));
+                guarded = submitter.submit(() -> manager.submit(request("1", first)));
+                long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+                while (manager.countRuns(null) < 2 && System.nanoTime() < deadline) Thread.sleep(10);
+                Thread.sleep(200);
+                assertEquals(2, manager.countRuns(null));
+                assertFalse(independent.isDone());
+                assertFalse(guarded.isDone());
+            }
+            awaitStatus(manager, independent.get(10, TimeUnit.SECONDS).runId, RunStatus.COMPLETED);
+            RunInfo successor = guarded.get(10, TimeUnit.SECONDS);
+            assertEquals(first, successor.previousRunId);
+            awaitStatus(manager, successor.runId, RunStatus.COMPLETED);
+        } finally {
+            manager.shutdown();
+        }
+    }
+
     private static String submit(TeeBoxClient client, String script, String version, String previous) throws IOException {
         return (String) client.submitRun(script, version, null, null, null, previous).get("runId");
     }

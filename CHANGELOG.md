@@ -2,6 +2,15 @@
 
 All notable changes to TeeBox are documented here.
 
+## Unreleased
+
+- **A submit that names no previous run no longer waits on other submits' disk writes.** 1.51.0
+  wrote every new run's first record while holding the lock that admits runs, so submits went one
+  disk write at a time, and the health and admin pages' queued counts waited on the same lock. Only
+  a submit with `X-TeeBox-Previous-Run-Id` writes under it now, as claiming its predecessor needs;
+  any other run is written first and then admitted under the lock, as before 1.51.0 (a run that
+  meets a shutdown there ends `FAILED`, "Server is shutting down; run rejected before start").
+
 ## 1.51.0
 
 **471 TeeBox tests (plus 79 admin UI script tests) green. Packaged with propertee2 0.54.0 at
