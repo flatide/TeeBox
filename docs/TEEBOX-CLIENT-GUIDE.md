@@ -233,6 +233,7 @@ Map<String, Object> oneActive = teebox.getActiveScript("calc_sum");
   "updatedAt": 1781670773741,
   "maxConcurrentRuns": 4,       // 0 = unlimited (default)
   "immediate": false,           // true = immediate execution bypassing the global queue
+  "duplicateRunPolicy": "reject", // applies when a client supplies the previous runId
   "deletedAt": 0,               // 0 = not deleted, >0 = soft-delete timestamp
   "versions": [                 // newest version first
     {
@@ -364,6 +365,27 @@ teebox.runAndStream("export_pdf", null, props, out, 60000L, "batch-svc");
 > **Accessing props inside the script**: each key of the submitted `props` is read directly as an **individual variable** in the script (e.g. `props={"a":40,"b":2}` → `a`, `b`). In addition, the entire input can be accessed at once through the reserved object **`_PROPS`** — `PRINT(_PROPS)`, `JSON_FORMAT(_PROPS)` (full dump/debugging), `KEYS(_PROPS)` (iteration), `_PROPS.a` (individual), `return {"echo": _PROPS}` (pass through as-is). Inside a function/`multi`, use `::_PROPS`.
 >
 > **System variable `_SYS`**: TeeBox injects a reserved object **`_SYS = {runId, scriptId, version}`** into every run. The script can learn its own run id and so on — `_SYS.runId`, `_SYS.scriptId`, `_SYS.version` (inside a function use `::_SYS.runId`). `_SYS` is injected as a global variable and is **not included in `_PROPS`** (which holds user input only). e.g. `PRINT("my runId:", _SYS.runId)`.
+
+#### Guarding a job against duplicate submissions
+
+Keep the last accepted `runId` for each job. For example, if the script exports orders, keep a separate id for each order. Omit the header on the first submission. On a subsequent submission for the same order, send that id in `X-TeeBox-Previous-Run-Id`. Save the new `runId` on HTTP 202.
+
+```java
+Map<String, Object> next = teebox.submitRun("order_export", null, props, null, null, previousRunId);
+String nextRunId = (String) next.get("runId");
+```
+
+| Previous run | Default `reject` | `cancel` |
+|---|---|---|
+| `PENDING`, `QUEUED`, `RUNNING` | HTTP 409. The previous run continues. | HTTP 202. TeeBox requests cancellation and starts the new run after the previous one ends. |
+| Finished, with no successor | HTTP 202 | HTTP 202 |
+| Successor already accepted | HTTP 409 with `successorRunId` | HTTP 409 with `successorRunId` |
+
+A replacement waits for the TeeBox run to reach a terminal state. Cleanup of its `SHELL` processes can continue in the background.
+
+If the connection drops before you receive the response, retry with the same previous id. When TeeBox has already accepted a successor, the Java client exposes its id through `TeeBoxClient.PreviousRunConflictException.getSuccessorRunId()`. When the previous run is still active under the reject policy, this method returns `null` and `getPreviousRunStatus()` gives its status.
+
+Supply one retained, non-debug run of the same script. Its version and inputs may differ. Unknown ids, ids from other scripts and debug run ids return HTTP 400. Operators can set `duplicateRunPolicy` in the script's **Execution Settings** or through the publisher API.
 
 #### `submitRun(...)` response example (HTTP 202, right after submit)
 
@@ -870,6 +892,7 @@ The full list of public methods. For detailed response shapes/examples, see §4�
 | `addScriptVersionWithAlias(scriptId, version, content, description, alias, activate)` | `Map` | Explicit version + description + update the script-level alias |
 | `activateScriptVersion(scriptId, version)` | `Map` | Change the active version |
 | `updateScriptSettings(scriptId, maxConcurrentRuns, immediate, alias)` | `Map` | Replace execution settings and set/clear the script-level alias |
+| `updateScriptSettings(scriptId, maxConcurrentRuns, immediate, alias, duplicateRunPolicy)` | `Map` | Also set the policy for duplicate submissions. A null policy preserves the saved setting. |
 | `listScripts()` | `List<Object>` | Full script list |
 | `listScriptCatalog()` | `List<Object>` | Client-token catalog: scriptId, alias, activeVersion, hasInputSchema |
 | `getScriptInputs(scriptId)` / `getScriptInputs(scriptId, version)` | `Map` | Client-token input definition; omitted version selects active |
@@ -892,6 +915,7 @@ The full list of public methods. For detailed response shapes/examples, see §4�
 | `submitRun(scriptId, version, props)` | `Map`(`runId`) | Submit with a specified version |
 | `submitRun(scriptId, version, props, callbackUrl)` | `Map`(`runId`) | Submit and request a run-terminal webhook POST to `callbackUrl` (server must have webhooks enabled + host allowlisted, else HTTP 400). See §7.2 |
 | `submitRun(scriptId, version, props, callbackUrl, userId)` | `Map`(`runId`) | Full form with an optional **submitter id** (`userId`, nullable). Sent as the `X-TeeBox-User` header; TeeBox records it on the run and shows it in the admin Runs pages / returns it as `submittedBy` in run status/summaries. Display/audit only — not authentication. `runAndWait(..., timeoutMs, userId)` / `runAndStream(..., timeoutMs, userId)` overloads thread it through their submit |
+| `submitRun(scriptId, version, props, callbackUrl, userId, previousRunId)` | `Map` (`runId`) | Send the previous run of this job in the header. `runAndWait` and `runAndStream` also accept `previousRunId` after `userId`. |
 | `getRun(runId)` | `Map` | Full summary (includes `published`·`resultSummary`) |
 | `getRunStatus(runId)` | `Map` | Status/timestamps only (for lightweight polling) |
 | `getRunResult(runId)` | `Map` | Result (`resultData` + the `result` envelope). A redacted descriptor for a stream result |

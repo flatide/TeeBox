@@ -77,6 +77,7 @@ public class ScriptRegistry {
             if (info == null) {
                 return null;
             }
+            if (info.duplicateRunPolicy == null) info.duplicateRunPolicy = DuplicateRunPolicy.REJECT;
             markActiveVersion(info);
             sortVersions(info);
             normalizeOutputRules(info);
@@ -443,6 +444,7 @@ public class ScriptRegistry {
             throw new IllegalArgumentException("Script content missing for " + scriptId + "@" + resolvedVersion);
         }
         ResolvedScript resolved = new ResolvedScript();
+        resolved.script = info;
         resolved.scriptId = scriptId;
         resolved.version = resolvedVersion;
         resolved.file = scriptFile;
@@ -471,6 +473,7 @@ public class ScriptRegistry {
             throw new IllegalArgumentException("Script is deleted: " + scriptId);
         }
         ResolvedScript resolved = new ResolvedScript();
+        resolved.script = info;
         resolved.scriptId = scriptId;
         // '<'/'>' are outside the valid persisted version alphabet, so this identity can never
         // shadow a real version and remains unambiguous across Restart.
@@ -487,9 +490,16 @@ public class ScriptRegistry {
     /** {@code alias}: null = keep, empty = clear, non-empty = replace. */
     public synchronized ScriptInfo updateScriptSettings(String scriptId, int maxConcurrentRuns,
                                                         boolean immediate, String alias) {
+        return updateScriptSettings(scriptId, maxConcurrentRuns, immediate, alias, null);
+    }
+
+    public synchronized ScriptInfo updateScriptSettings(String scriptId, Integer maxConcurrentRuns,
+                                                        Boolean immediate, String alias,
+                                                        DuplicateRunPolicy duplicateRunPolicy) {
         ScriptInfo info = requireScript(scriptId);
-        info.maxConcurrentRuns = maxConcurrentRuns;
-        info.immediate = immediate;
+        if (maxConcurrentRuns != null) info.maxConcurrentRuns = maxConcurrentRuns;
+        if (immediate != null) info.immediate = immediate;
+        if (duplicateRunPolicy != null) info.duplicateRunPolicy = duplicateRunPolicy;
         if (alias != null) {
             info.alias = sanitizeAlias(alias);
         }
@@ -821,6 +831,7 @@ public class ScriptRegistry {
     }
 
     public static class ResolvedScript {
+        ScriptInfo script;
         public String scriptId;
         public String version;
         public String displayPath;

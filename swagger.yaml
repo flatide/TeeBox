@@ -161,6 +161,16 @@ paths:
         - ClientToken: []
       parameters:
         - $ref: '#/components/parameters/ScriptId'
+        - name: X-TeeBox-Previous-Run-Id
+          in: header
+          description: >-
+            Last accepted runId for this logical job. Omit for an independent job. The id must
+            identify a retained, non-debug run of this script (any version), or the request returns
+            400. An unfinished run triggers the script's duplicateRunPolicy. A finished run
+            accepts a successor. Reusing an id that already has a successor returns 409.
+          schema:
+            type: string
+            minLength: 1
         - name: X-TeeBox-User
           in: header
           required: false
@@ -180,7 +190,7 @@ paths:
               $ref: '#/components/schemas/ScriptRunRequest'
       responses:
         '202':
-          description: Run accepted and queued
+          description: Run accepted. A replacement can be PENDING until its predecessor finishes.
           content:
             application/json:
               schema:
@@ -189,6 +199,22 @@ paths:
           $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '409':
+          description: Submission rejected during shutdown, by the reject policy, or on replay.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: string
+                  previousRunId:
+                    type: string
+                  previousRunStatus:
+                    $ref: '#/components/schemas/RunStatus'
+                  successorRunId:
+                    type: string
+                    description: Already accepted successor, present on replay.
 
   /api/client/runs/{runId}:
     get:
@@ -969,9 +995,13 @@ paths:
                   type: boolean
                   description: Bypass global queue (per-script concurrency limit still applies)
                   default: false
+                duplicateRunPolicy:
+                  $ref: '#/components/schemas/DuplicateRunPolicy'
       responses:
         '200':
           description: Updated script info
+        '400':
+          $ref: '#/components/responses/BadRequest'
 
 # ══════════════════════════════════════════════════════════════
 components:
@@ -1135,6 +1165,12 @@ components:
       properties:
         runId:
           type: string
+        previousRunId:
+          type: string
+          description: Predecessor supplied on a guarded submission.
+        successorRunId:
+          type: string
+          description: Successor accepted for this run, when one exists.
         scriptPath:
           type: string
         scriptId:
@@ -1230,7 +1266,7 @@ components:
       description: |
         Run execution status:
           * `QUEUED` - waiting in the global run queue
-          * `PENDING` - blocked by per-script concurrency limit
+          * `PENDING` - waiting for a per-script slot or for the previous run to finish
           * `RUNNING` - currently executing
           * `COMPLETED` - finished successfully
           * `FAILED` - finished with an error
@@ -1283,6 +1319,9 @@ components:
       properties:
         runId:
           type: string
+        previousRunId:
+          type: string
+          description: Predecessor supplied on a guarded submission.
         scriptId:
           type: string
           nullable: true
@@ -1334,6 +1373,9 @@ components:
       properties:
         runId:
           type: string
+        previousRunId:
+          type: string
+          description: Predecessor supplied on a guarded submission.
         scriptId:
           type: string
           nullable: true
@@ -1596,6 +1638,16 @@ components:
 
     # ── Script Registry ──
 
+    DuplicateRunPolicy:
+      type: string
+      enum: [reject, cancel]
+      default: reject
+      description: >-
+        Action when a client names an unfinished previous run. Reject returns 409. Cancel accepts
+        the successor, requests cancellation and waits for the previous run to finish before
+        starting the successor. Omitting this field on a settings update preserves the saved policy.
+        A settings update containing only this field preserves the script's concurrency settings.
+
     ScriptInfo:
       type: object
       description: Registered script with version history
@@ -1626,6 +1678,8 @@ components:
           type: boolean
           description: Bypass global queue for this script (per-script concurrency limit still applies)
           default: false
+        duplicateRunPolicy:
+          $ref: '#/components/schemas/DuplicateRunPolicy'
         deletedAt:
           type: integer
           format: int64

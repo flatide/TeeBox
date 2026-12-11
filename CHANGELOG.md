@@ -2,6 +2,35 @@
 
 All notable changes to TeeBox are documented here.
 
+## Unreleased
+
+A client can guard a job against duplicate submissions: it names the job's previous run, and the
+script's policy decides what happens while that run is unfinished.
+
+- **`X-TeeBox-Previous-Run-Id` on a client submit** names the last accepted run of the same job (a
+  retained, non-debug run of the same script; any version). An unknown id, another script's run or
+  a debug run is HTTP 400. Each run admits one successor: a second submit naming the same run is
+  HTTP 409 with `successorRunId`, so a client whose connection dropped can retry with the same id
+  and learn the run that was accepted. A finished run with no successor accepts the new run as
+  before.
+- **`duplicateRunPolicy`, per script** (`reject` by default). When the named run is still
+  `PENDING`, `QUEUED` or `RUNNING`, `reject` answers HTTP 409 with `previousRunStatus` and leaves
+  that run alone; `cancel` accepts the new run as `PENDING`, asks the previous run to cancel, and
+  starts the new run once the previous one has ended (then the script's concurrency limit applies
+  as usual). A replacement cancelled while it waits keeps its own successor behind the original
+  run. Set it in the script's Execution Settings or with `PUT /api/publisher/scripts/{id}/settings`;
+  a body with only `duplicateRunPolicy` keeps the concurrency settings, and omitting it keeps the
+  saved policy. Scripts saved before have `reject`.
+- **Runs carry the link.** `previousRunId` is stored with the run and returned in run status and
+  summaries; the predecessor stores `successorRunId`, and startup restores it from the successor
+  when a crash came between the two writes. A drain waits for replacements that are still waiting.
+- **Java clients.** `submitRun(..., callbackUrl, userId, previousRunId)`, and the same last argument
+  on `runAndWait` and `runAndStream`; a conflict throws `TeeBoxClient.PreviousRunConflictException`
+  (`getPreviousRunStatus()`, `getSuccessorRunId()`). `updateScriptSettings(..., alias,
+  duplicateRunPolicy)`; null keeps the saved policy.
+- Docs: operations guide (settings, the PENDING status), client guides (a section on guarding a
+  job), swagger.
+
 ## 1.50.0
 
 **466 TeeBox tests (plus 79 admin UI script tests) green. Packaged with propertee2 0.53.0 at

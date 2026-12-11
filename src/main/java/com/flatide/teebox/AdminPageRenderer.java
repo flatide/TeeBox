@@ -1719,6 +1719,9 @@ public class AdminPageRenderer {
         sb.append("<div class='detail-item'><div class='detail-label'>Total Versions</div><div class='detail-value'>").append(script.versions.size()).append("</div></div>");
         sb.append("<div class='detail-item'><div class='detail-label'>Script Concurrency Limit</div><div class='detail-value'>").append(script.maxConcurrentRuns > 0 ? script.maxConcurrentRuns : "<span class='dim'>unlimited</span>").append("</div></div>");
         sb.append("<div class='detail-item'><div class='detail-label'>Immediate</div><div class='detail-value'>").append(script.immediate ? statusBadge("YES") + " <span class='dim'>(bypass global queue)</span>" : "<span class='dim'>no</span>").append("</div></div>");
+        sb.append("<div class='detail-item'><div class='detail-label'>Duplicate Run Policy</div><div class='detail-value'>")
+          .append(script.duplicateRunPolicy == DuplicateRunPolicy.CANCEL ? "Cancel previous run" : "Reject new request")
+          .append("</div></div>");
         sb.append("</div></div>");
 
         // Ownership is security-sensitive, so only a real roster admin sees this form. Open mode
@@ -1758,6 +1761,12 @@ public class AdminPageRenderer {
         sb.append("<input type='text' name='alias' maxlength='128' value='")
           .append(escape(script.alias != null ? script.alias : ""))
           .append("' placeholder='Human-readable script name'/></div>");
+        sb.append("<div class='form-row'><label for='duplicate-run-policy'>When the client references an unfinished run</label>");
+        sb.append("<select id='duplicate-run-policy' name='duplicateRunPolicy'><option value='reject'");
+        if (script.duplicateRunPolicy == DuplicateRunPolicy.REJECT) sb.append(" selected");
+        sb.append(">Reject new request</option><option value='cancel'");
+        if (script.duplicateRunPolicy == DuplicateRunPolicy.CANCEL) sb.append(" selected");
+        sb.append(">Cancel previous run, then start new run</option></select></div>");
         sb.append("<div style='display:flex;gap:16px;align-items:end;'>");
         sb.append("<div class='form-row' style='flex:1'><label>Script Concurrency Limit</label>");
         sb.append("<input type='number' name='maxConcurrentRuns' value='").append(script.maxConcurrentRuns).append("' min='0' style='width:80px;'/>");

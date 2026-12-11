@@ -197,18 +197,31 @@ public class TeeBoxClient {
     /** Replace script-level settings; an empty alias clears it. */
     public Map<String, Object> updateScriptSettings(String scriptId, int maxConcurrentRuns,
                                                     boolean immediate, String alias) throws IOException {
+        return updateScriptSettings(scriptId, maxConcurrentRuns, immediate, alias, null);
+    }
+
+    public Map<String, Object> updateScriptSettings(String scriptId, int maxConcurrentRuns, boolean immediate,
+                                                    String alias, String duplicateRunPolicy) throws IOException {
         Map<String, Object> payload = new LinkedHashMap<String, Object>();
         payload.put("maxConcurrentRuns", Integer.valueOf(Math.max(0, maxConcurrentRuns)));
         payload.put("immediate", Boolean.valueOf(immediate));
         payload.put("alias", alias != null ? alias : "");
+        if (duplicateRunPolicy != null) payload.put("duplicateRunPolicy", duplicateRunPolicy);
         return putJson("/api/publisher/scripts/" + urlPath(scriptId) + "/settings", payload, 200);
     }
 
     public Map<String, Object> submitRun(String scriptId, String version, Map<String, Object> props) throws IOException {
+        return submitRun(scriptId, version, props, null);
+    }
+
+    public Map<String, Object> submitRun(String scriptId, String version, Map<String, Object> props,
+                                         String previousRunId) throws IOException {
         Map<String, Object> payload = new LinkedHashMap<String, Object>();
         payload.put("version", version);
         payload.put("props", props != null ? props : new LinkedHashMap<String, Object>());
-        return postJson("/api/client/scripts/" + urlPath(scriptId) + "/runs", payload, 202);
+        HttpURLConnection conn = open("POST", "/api/client/scripts/" + urlPath(scriptId) + "/runs");
+        if (previousRunId != null) conn.setRequestProperty(TeeBoxServer.PREVIOUS_RUN_HEADER, previousRunId);
+        return postJson(conn, payload, 202);
     }
 
     public Map<String, Object> getRun(String runId) throws IOException {
@@ -341,7 +354,10 @@ public class TeeBoxClient {
     }
 
     private Map<String, Object> postJson(String path, Object payload, int expectedStatus) throws IOException {
-        HttpURLConnection conn = open("POST", path);
+        return postJson(open("POST", path), payload, expectedStatus);
+    }
+
+    private Map<String, Object> postJson(HttpURLConnection conn, Object payload, int expectedStatus) throws IOException {
         conn.setDoOutput(true);
         conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
         byte[] body = gson.toJson(payload).getBytes("UTF-8");

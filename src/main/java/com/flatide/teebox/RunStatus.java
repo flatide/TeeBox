@@ -2,7 +2,7 @@ package com.flatide.teebox;
 
 public enum RunStatus {
     QUEUED,      // in global thread pool queue
-    PENDING,     // blocked by per-script concurrency limit
+    PENDING,     // waiting for a per-script slot or for the previous run to finish
     RUNNING,
     COMPLETED,
     FAILED,

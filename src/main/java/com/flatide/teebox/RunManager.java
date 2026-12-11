@@ -71,6 +71,8 @@ public class RunManager {
      *  a closed executor after shutdown began (TOCTOU). Lock order: lifecycleLock -> per-script
      *  count monitor -> run monitor; nothing takes them in reverse. */
     private final Object lifecycleLock = new Object();
+    /** Runs waiting for their named predecessor to finish. Guarded by lifecycleLock. */
+    private final Map<String, PendingRun> waitingForPrevious = new LinkedHashMap<>();
     private volatile boolean draining = false;
     private volatile long drainStartedAt = 0;
 
@@ -94,19 +96,7 @@ public class RunManager {
         }
     }
 
-    private static class PendingRun {
-        final RunInfo run;
-        final File scriptFile;
-        final boolean immediate;
-        PendingRun(RunInfo run, File scriptFile) {
-            this(run, scriptFile, false);
-        }
-        PendingRun(RunInfo run, File scriptFile, boolean immediate) {
-            this.run = run;
-            this.scriptFile = scriptFile;
-            this.immediate = immediate;
-        }
-    }
+    private record PendingRun(RunInfo run, File scriptFile, int maxPerScript) {}
 
     public RunManager(File dataDir, int maxConcurrentRuns) {
         this(dataDir, maxConcurrentRuns, null);
@@ -233,7 +223,7 @@ public class RunManager {
         if (draining || shutdownRequested) {
             throw new IllegalStateException("Server is shutting down; new runs are rejected");
         }
-        final ResolvedRunTarget target = resolveRunTarget(request);
+        final ScriptRegistry.ResolvedScript target = resolveRunTarget(request);
         requireNotTooDeep(request.props);
         // An input number past the double range, such as 1e999, reads as Infinity, which JSON has
         // no form for: the run could not be saved, so the request is refused before it exists.
@@ -246,7 +236,7 @@ public class RunManager {
         run.scriptPath = target.displayPath;
         run.scriptId = target.scriptId;
         run.version = target.version;
-        run.scriptAbsolutePath = target.scriptFile.getAbsolutePath();
+        run.scriptAbsolutePath = target.file.getAbsolutePath();
         run.status = RunStatus.QUEUED;
         run.createdAt = System.currentTimeMillis();
         run.maxIterations = request.maxIterations > 0 ? request.maxIterations : 1000;
@@ -258,44 +248,99 @@ public class RunManager {
         run.origin = request.origin;
         run.submittedFrom = request.clientAddress;
 
-        // Resolve the script's execution settings BEFORE registering so run.immediate is persisted
-        // (and indexed) from the first write — the Runs UI/API filter on it.
-        ScriptInfo scriptInfo = scriptRegistry.loadScript(target.scriptId);
-        boolean isImmediate = scriptInfo != null && scriptInfo.immediate;
-        int maxPerScript = scriptInfo != null ? scriptInfo.maxConcurrentRuns : 0;
-        run.immediate = isImmediate;
-        registerUnderNewId(run, false);
+        run.immediate = target.script.immediate;
+        run.previousRunId = request.previousRunId;
+        PendingRun submission = new PendingRun(run, target.file, target.script.maxConcurrentRuns);
+        if (acceptSubmission(submission, target.script.duplicateRunPolicy)) {
+            cancelRun(run.previousRunId, "Cancelled by replacement run " + run.runId);
+        }
+        synchronized (run) {
+            return run.copy();
+        }
+    }
 
-        // The park/submit decision runs under the lifecycle lock with an authoritative re-check:
-        // shutdown() flips the flag and closes the executors under the same lock, so a submit
-        // that passed the entry check can neither park a PENDING run after shutdown began nor
-        // reach a closed executor (which would strand the run in a non-terminal QUEUED).
+    /** Commit one submission. Returns true when the caller needs to request cancellation after
+     *  releasing the admission lock. */
+    private boolean acceptSubmission(PendingRun submission, DuplicateRunPolicy policy) {
+        RunInfo run = submission.run;
         synchronized (lifecycleLock) {
             if (shutdownRequested || draining) {
-                runRegistry.markFailed(run, "Server is shutting down; run rejected before start");
                 throw new IllegalStateException("Server is shutting down; new runs are rejected");
             }
-            // Check per-script concurrency limit (applies to both immediate and normal)
-            if (maxPerScript > 0) {
-                java.util.concurrent.atomic.AtomicInteger count = getScriptActiveCount(target.scriptId);
-                synchronized (count) {
-                    int current = count.get();
-                    if (current >= maxPerScript) {
-                        // Mark as PENDING and enqueue for later
-                        runRegistry.markPending(run);
-                        getPendingQueue(target.scriptId).add(new PendingRun(run, target.scriptFile, isImmediate));
-                        TeeBoxLog.info("RunManager", "Pending run " + run.runId + " for " + target.scriptId
-                            + " (active=" + current + " max=" + maxPerScript + ")");
-                        return run.copy();
+            RunInfo previous = null;
+            boolean cancelPrevious = false;
+            if (run.previousRunId != null) {
+                previous = runRegistry.getRawRun(run.previousRunId);
+                if (previous == null || previous.debug || !run.scriptId.equals(previous.scriptId)) {
+                    throw new IllegalArgumentException("previousRunId must identify a retained run of script " + run.scriptId);
+                }
+                synchronized (previous) {
+                    cancelPrevious = !RunRegistry.isTerminal(previous.status);
+                    if (previous.successorRunId != null || (cancelPrevious && policy != DuplicateRunPolicy.CANCEL)) {
+                        throw new PreviousRunConflict(previous.runId, previous.status, previous.successorRunId);
                     }
-                    count.incrementAndGet();
+                }
+                if (cancelPrevious || isWaitingForPrevious(previous)) {
+                    run.status = RunStatus.PENDING;
                 }
             }
 
-            // Immediate scripts bypass global queue; normal scripts use global executor
-            submitToExecutor(run, target.scriptFile, isImmediate ? immediateExecutor : runExecutor);
+            // Claim the predecessor only after the successor's first record is on disk. A failed
+            // submission leaves the previous run available and running. One id admits one successor.
+            registerUnderNewId(run, false);
+            if (previous != null) {
+                synchronized (previous) {
+                    previous.successorRunId = run.runId;
+                    runRegistry.markDirty(previous);
+                }
+            }
+            if (run.status == RunStatus.PENDING) {
+                waitingForPrevious.put(run.previousRunId, submission);
+            } else {
+                enqueueRun(submission);
+            }
+            return cancelPrevious;
         }
-        return run.copy();
+    }
+
+    /** Admit a run whose predecessor has finished to the existing script limit and executor. */
+    private void enqueueRun(PendingRun submission) {
+        RunInfo run = submission.run;
+        if (submission.maxPerScript > 0) {
+            java.util.concurrent.atomic.AtomicInteger count = getScriptActiveCount(run.scriptId);
+            synchronized (count) {
+                if (count.get() >= submission.maxPerScript) {
+                    runRegistry.markPending(run);
+                    getPendingQueue(run.scriptId).add(submission);
+                    TeeBoxLog.info("RunManager", "Pending run " + run.runId + " for " + run.scriptId
+                        + " (active=" + count.get() + " max=" + submission.maxPerScript + ")");
+                    return;
+                }
+                count.incrementAndGet();
+            }
+        }
+        if (run.status == RunStatus.PENDING) runRegistry.markQueued(run);
+        submitToExecutor(run, submission.scriptFile, run.immediate ? immediateExecutor : runExecutor);
+    }
+
+    /** Caller holds lifecycleLock. A cancelled replacement stays linked until its predecessor
+     *  finishes so that another replacement cannot start ahead of that predecessor. */
+    private boolean isWaitingForPrevious(RunInfo run) {
+        return run.previousRunId != null && waitingForPrevious.containsKey(run.previousRunId);
+    }
+
+    private void releaseSuccessor(RunInfo finished) {
+        synchronized (lifecycleLock) {
+            if (shutdownRequested || isWaitingForPrevious(finished)) return;
+            PendingRun next = waitingForPrevious.remove(finished.runId);
+            while (next != null) {
+                if (next.run.status == RunStatus.PENDING) {
+                    enqueueRun(next);
+                    return;
+                }
+                next = waitingForPrevious.remove(next.run.runId);
+            }
+        }
     }
 
     private void submitToExecutor(final RunInfo run, final File scriptFile, ThreadPoolExecutor executor) {
@@ -488,6 +533,11 @@ public class RunManager {
     public ScriptInfo updateScriptSettings(String scriptId, int maxConcurrentRuns, boolean immediate,
                                            String alias) {
         return scriptRegistry.updateScriptSettings(scriptId, maxConcurrentRuns, immediate, alias);
+    }
+
+    public ScriptInfo updateScriptSettings(String scriptId, Integer maxConcurrentRuns, Boolean immediate,
+                                           String alias, DuplicateRunPolicy duplicateRunPolicy) {
+        return scriptRegistry.updateScriptSettings(scriptId, maxConcurrentRuns, immediate, alias, duplicateRunPolicy);
     }
 
     public ScriptInfo updateScriptOwner(String scriptId, String owner) {
@@ -789,9 +839,9 @@ public class RunManager {
                 return latch.carriedOut;
             }
             if (status == RunStatus.PENDING) {
-                if (removeFromPendingQueue(run)) {
-                    runRegistry.markCancelled(run, cancelReason);
+                if (cancelPendingRun(run, cancelReason)) {
                     cancelLatches.remove(key);
+                    releaseSuccessor(run);
                     if (webhookDispatcher != null) {
                         webhookDispatcher.onRunTerminal(run);
                     }
@@ -815,6 +865,7 @@ public class RunManager {
                     activeRuns.remove(runId);
                     // The run took a per-script slot at submit and executeRun will not release it.
                     dequeueNextRun(run.scriptId);
+                    releaseSuccessor(run);
                     if (webhookDispatcher != null) {
                         webhookDispatcher.onRunTerminal(run);
                     }
@@ -865,11 +916,18 @@ public class RunManager {
     void afterCancelLatched(String runId) {
     }
 
-    /** Remove a PENDING run from its script's pending queue; false if it was already promoted. */
-    private boolean removeFromPendingQueue(RunInfo run) {
-        if (run.scriptId == null) {
-            return false;
+    /** Cancel a run parked behind its predecessor or the script limit. */
+    private boolean cancelPendingRun(RunInfo run, String reason) {
+        synchronized (lifecycleLock) {
+            if (isWaitingForPrevious(run)) {
+                synchronized (run) {
+                    if (run.status != RunStatus.PENDING) return false;
+                    runRegistry.markCancelled(run, reason);
+                    return true;
+                }
+            }
         }
+        if (run.scriptId == null) return false;
         java.util.concurrent.atomic.AtomicInteger count = getScriptActiveCount(run.scriptId);
         synchronized (count) {   // same lock discipline as submit/dequeueNextRun
             java.util.concurrent.ConcurrentLinkedQueue<PendingRun> queue = scriptPendingQueue.get(run.scriptId);
@@ -880,6 +938,7 @@ public class RunManager {
             while (it.hasNext()) {
                 if (run.runId.equals(it.next().run.runId)) {
                     it.remove();
+                    runRegistry.markCancelled(run, reason);
                     return true;
                 }
             }
@@ -992,6 +1051,11 @@ public class RunManager {
 
     public int getPendingScriptRunsCount() {
         int total = 0;
+        synchronized (lifecycleLock) {
+            for (PendingRun pending : waitingForPrevious.values()) {
+                if (pending.run.status == RunStatus.PENDING) total++;
+            }
+        }
         for (java.util.concurrent.ConcurrentLinkedQueue<PendingRun> q : scriptPendingQueue.values()) {
             total += q.size();
         }
@@ -1047,10 +1111,13 @@ public class RunManager {
             public void run() {
                 long deadline = System.currentTimeMillis() + maxWaitMs;
                 while (System.currentTimeMillis() < deadline) {
-                    int active = runExecutor.getActiveCount() + immediateExecutor.getActiveCount();
-                    int queued = runExecutor.getQueue().size() + immediateExecutor.getQueue().size();
-                    int pending = getPendingScriptRunsCount();
-                    if (active == 0 && queued == 0 && pending == 0) {
+                    boolean drained;
+                    synchronized (lifecycleLock) {
+                        // A replacement can move from PENDING into an executor during a drain.
+                        // Observe both sides of that handoff together.
+                        drained = getQueuedCount() == 0 && activeRuns.isEmpty() && getActiveCount() == 0;
+                    }
+                    if (drained) {
                         TeeBoxLog.info("RunManager", "Drain complete — shutting down");
                         exitHandler.exit(0);
                         return;
@@ -1607,6 +1674,7 @@ public class RunManager {
         // incremented, or promote a pending run beyond the script's max.
         if (!run.debug) {
             dequeueNextRun(run.scriptId);
+            releaseSuccessor(run);
         }
     }
 
@@ -1630,7 +1698,7 @@ public class RunManager {
                 TeeBoxLog.info("RunManager", "Dequeuing run " + next.run.runId + " for " + scriptId);
                 runRegistry.markQueued(next.run);
                 try {
-                    submitToExecutor(next.run, next.scriptFile, next.immediate ? immediateExecutor : runExecutor);
+                    submitToExecutor(next.run, next.scriptFile, next.run.immediate ? immediateExecutor : runExecutor);
                 } catch (java.util.concurrent.RejectedExecutionException e) {
                     // Raced the shutdown flag: revert so the run is not stuck QUEUED.
                     runRegistry.markPending(next.run);
@@ -1687,18 +1755,12 @@ public class RunManager {
         }
     }
 
-    private ResolvedRunTarget resolveRunTarget(RunRequest request) {
+    private ScriptRegistry.ResolvedScript resolveRunTarget(RunRequest request) {
         String scriptId = trimToNull(request != null ? request.scriptId : null);
         if (scriptId == null) {
             throw new IllegalArgumentException("scriptId is required");
         }
-        ScriptRegistry.ResolvedScript resolved = scriptRegistry.resolve(scriptId, trimToNull(request.version));
-        ResolvedRunTarget target = new ResolvedRunTarget();
-        target.scriptFile = resolved.file;
-        target.displayPath = resolved.displayPath;
-        target.scriptId = resolved.scriptId;
-        target.version = resolved.version;
-        return target;
+        return scriptRegistry.resolve(scriptId, trimToNull(request.version));
     }
 
     @SuppressWarnings("unchecked")
@@ -2029,10 +2091,4 @@ public class RunManager {
         return managedTaskEngine.getTaskDir(taskId);
     }
 
-    private static class ResolvedRunTarget {
-        File scriptFile;
-        String displayPath;
-        String scriptId;
-        String version;
-    }
 }

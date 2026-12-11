@@ -416,11 +416,18 @@ public class TeeBoxClient {
     /** Replace script execution settings and set the script-level alias; an empty alias clears it. */
     public Map<String, Object> updateScriptSettings(String scriptId, int maxConcurrentRuns,
                                                     boolean immediate, String alias) throws IOException {
+        return updateScriptSettings(scriptId, maxConcurrentRuns, immediate, alias, null);
+    }
+
+    /** Also set duplicateRunPolicy ("reject" or "cancel"). A null policy preserves the setting. */
+    public Map<String, Object> updateScriptSettings(String scriptId, int maxConcurrentRuns, boolean immediate,
+                                                    String alias, String duplicateRunPolicy) throws IOException {
         requireText("scriptId", scriptId);
         Map<String, Object> body = new LinkedHashMap<String, Object>();
         body.put("maxConcurrentRuns", Integer.valueOf(Math.max(0, maxConcurrentRuns)));
         body.put("immediate", Boolean.valueOf(immediate));
         body.put("alias", alias != null ? alias : "");
+        if (duplicateRunPolicy != null) body.put("duplicateRunPolicy", duplicateRunPolicy);
         return asMap(request("PUT", "/api/publisher/scripts/" + enc(scriptId) + "/settings", body, 200));
     }
 
@@ -547,6 +554,15 @@ public class TeeBoxClient {
      */
     public Map<String, Object> submitRun(String scriptId, String version, Map<String, Object> props,
                                          String callbackUrl, String userId) throws IOException {
+        return submitRun(scriptId, version, props, callbackUrl, userId, null);
+    }
+
+    /**
+     * Supply the last accepted runId for the same job in X-TeeBox-Previous-Run-Id. Null starts an
+     * independent run. A conflicting submit throws {@link PreviousRunConflictException}.
+     */
+    public Map<String, Object> submitRun(String scriptId, String version, Map<String, Object> props,
+                                         String callbackUrl, String userId, String previousRunId) throws IOException {
         requireText("scriptId", scriptId);
         Map<String, Object> body = new LinkedHashMap<String, Object>();
         if (version != null && version.trim().length() > 0) {
@@ -558,7 +574,38 @@ public class TeeBoxClient {
             callback.put("url", callbackUrl.trim());
             body.put("callback", callback);
         }
-        return asMap(request("POST", "/api/client/scripts/" + enc(scriptId) + "/runs", body, 202, userId));
+        return asMap(request("POST", "/api/client/scripts/" + enc(scriptId) + "/runs", body, 202, userId, previousRunId));
+    }
+
+    /** HTTP 409 from a guarded submission. A successor id identifies the already accepted run. */
+    public static final class PreviousRunConflictException extends IOException {
+        private static final long serialVersionUID = 1L;
+        private final String previousRunStatus;
+        private final String successorRunId;
+
+        private PreviousRunConflictException(String message, String previousRunStatus, String successorRunId) {
+            super(message);
+            this.previousRunStatus = previousRunStatus;
+            this.successorRunId = successorRunId;
+        }
+
+        public String getPreviousRunStatus() { return previousRunStatus; }
+        public String getSuccessorRunId() { return successorRunId; }
+
+        private static IOException fromResponse(String message, String previousRunId, String body) {
+            try {
+                Map<String, Object> fields = asMap(Json.parse(body));
+                Object status = fields.get("previousRunStatus");
+                Object successor = fields.get("successorRunId");
+                if (previousRunId.equals(fields.get("previousRunId")) && status instanceof String
+                        && (successor == null || successor instanceof String)) {
+                    return new PreviousRunConflictException(message, (String) status, (String) successor);
+                }
+            } catch (IOException | IllegalArgumentException ignored) {
+                // A non-JSON conflict (for example from a proxy) still carries its HTTP status.
+            }
+            return new IOException(message);
+        }
     }
 
     /** Full run summary. (GET /api/client/runs/{runId}) */
@@ -802,7 +849,14 @@ public class TeeBoxClient {
     public Map<String, Object> runAndWait(String scriptId, String version, Map<String, Object> props,
                                           long timeoutMs, String userId)
             throws IOException, InterruptedException {
-        Map<String, Object> submitted = submitRun(scriptId, version, props, null, userId);
+        return runAndWait(scriptId, version, props, timeoutMs, userId, null);
+    }
+
+    /** Wait for a submission guarded by the previous runId of this job. */
+    public Map<String, Object> runAndWait(String scriptId, String version, Map<String, Object> props,
+                                          long timeoutMs, String userId, String previousRunId)
+            throws IOException, InterruptedException {
+        Map<String, Object> submitted = submitRun(scriptId, version, props, null, userId, previousRunId);
         Object runIdValue = submitted.get("runId");
         if (runIdValue == null) {
             throw new IOException("Submit response did not include a runId");
@@ -862,10 +916,16 @@ public class TeeBoxClient {
      */
     public long runAndStream(String scriptId, String version, Map<String, Object> props,
                              OutputStream out, long timeoutMs, String userId) throws IOException {
+        return runAndStream(scriptId, version, props, out, timeoutMs, userId, null);
+    }
+
+    /** Stream the result of a submission guarded by the previous runId of this job. */
+    public long runAndStream(String scriptId, String version, Map<String, Object> props,
+                             OutputStream out, long timeoutMs, String userId, String previousRunId) throws IOException {
         if (out == null) {
             throw new IllegalArgumentException("out is required");
         }
-        Map<String, Object> submitted = submitRun(scriptId, version, props, null, userId);
+        Map<String, Object> submitted = submitRun(scriptId, version, props, null, userId, previousRunId);
         Object runIdValue = submitted.get("runId");
         if (runIdValue == null) {
             throw new IOException("Submit response did not include a runId");
@@ -973,11 +1033,11 @@ public class TeeBoxClient {
     // ===================== HTTP plumbing =====================
 
     private Object request(String method, String path, Object body, int expectedStatus) throws IOException {
-        return request(method, path, body, expectedStatus, null);
+        return request(method, path, body, expectedStatus, null, null);
     }
 
-    private Object request(String method, String path, Object body, int expectedStatus, String userId)
-            throws IOException {
+    private Object request(String method, String path, Object body, int expectedStatus,
+                           String userId, String previousRunId) throws IOException {
         HttpURLConnection conn = (HttpURLConnection) new URL(baseUrl + path).openConnection();
         try {
             conn.setRequestMethod(method);
@@ -986,6 +1046,10 @@ public class TeeBoxClient {
             conn.setRequestProperty("Accept", "application/json");
             if (userId != null && userId.trim().length() > 0) {
                 conn.setRequestProperty("X-TeeBox-User", userId.trim());
+            }
+            if (previousRunId != null) {
+                requireText("previousRunId", previousRunId);
+                conn.setRequestProperty("X-TeeBox-Previous-Run-Id", previousRunId.trim());
             }
             String token = tokenForPath(path);
             if (token != null && token.length() > 0) {
@@ -1005,8 +1069,12 @@ public class TeeBoxClient {
             int code = conn.getResponseCode();
             String responseBody = readBody(conn, code);
             if (code != expectedStatus) {
-                throw new IOException("TeeBox " + method + " " + path + " -> HTTP " + code
-                    + (responseBody.length() > 0 ? ": " + responseBody : ""));
+                String message = "TeeBox " + method + " " + path + " -> HTTP " + code
+                    + (responseBody.length() > 0 ? ": " + responseBody : "");
+                if (code == 409 && previousRunId != null) {
+                    throw PreviousRunConflictException.fromResponse(message, previousRunId.trim(), responseBody);
+                }
+                throw new IOException(message);
             }
             return responseBody.length() == 0 ? null : Json.parse(responseBody);
         } finally {

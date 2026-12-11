@@ -8,6 +8,8 @@ import java.util.Map;
 public class RunRequest {
     public String scriptId;
     public String version;
+    /** Last accepted run of this logical job, supplied by the client on a follow-up submission. */
+    public String previousRunId;
     public Map<String, Object> props = new LinkedHashMap<String, Object>();
     public int maxIterations = 1000;
     public boolean warnLoops = false;

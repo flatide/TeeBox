@@ -794,6 +794,17 @@ public class RunRegistry {
             // and RunStore.loadAll does not hand it over.
             runs.put(run.runId, run);
         }
+        // A crash between the successor's first write and the predecessor's next flush can leave
+        // only the forward submission record on disk. Restore the reverse link before accepting runs.
+        for (RunInfo run : runs.values()) {
+            if (run.previousRunId != null) {
+                RunInfo previous = runs.get(run.previousRunId);
+                if (previous != null && previous.successorRunId == null) {
+                    previous.successorRunId = run.runId;
+                    markDirty(previous);
+                }
+            }
+        }
     }
 
     /**
@@ -961,7 +972,7 @@ public class RunRegistry {
         return copy;
     }
 
-    private boolean isTerminal(RunStatus status) {
+    static boolean isTerminal(RunStatus status) {
         return status == RunStatus.COMPLETED || status == RunStatus.FAILED
             || status == RunStatus.CANCELLED || status == RunStatus.SERVER_RESTARTED;
     }

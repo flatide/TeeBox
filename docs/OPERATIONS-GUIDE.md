@@ -381,6 +381,7 @@ Each script can have its own concurrency settings:
 
 - **maxConcurrentRuns**: Maximum number of simultaneous runs for this script (0 = unlimited, uses global limit)
 - **immediate**: When true, runs bypass the global queue and execute on a separate thread pool. The per-script concurrency limit (`maxConcurrentRuns`) still applies.
+- **duplicateRunPolicy** applies when a client supplies `X-TeeBox-Previous-Run-Id` and that run is unfinished. The default `reject` returns HTTP 409. With `cancel`, TeeBox requests cancellation of that run and starts the new run after the earlier one ends. Omitting the field on a settings update preserves the saved policy.
 
 Immediate scripts bypass the global thread pool queue but still respect the per-script concurrency limit. The `immediate` flag only controls which executor is used, not whether concurrency limits are enforced.
 
@@ -397,8 +398,10 @@ Configure via Admin UI (Script detail → Execution Settings) or REST API:
 # Set max 3 concurrent runs
 curl -X PUT http://host:18080/api/publisher/scripts/my-script/settings \
   -H 'Content-Type: application/json' \
-  -d '{"maxConcurrentRuns": 3, "immediate": false}'
+  -d '{"maxConcurrentRuns": 3, "immediate": false, "duplicateRunPolicy": "reject"}'
 ```
+
+To change only the duplicate policy, send `{"duplicateRunPolicy":"cancel"}` to the same endpoint. The script keeps its concurrency limit and immediate setting.
 
 When the per-script limit is reached, new runs enter PENDING status until a slot opens. Runs are dequeued automatically when a previous run completes.
 
@@ -895,7 +898,7 @@ Runs transition through these states:
 | Status | Meaning |
 |--------|---------|
 | QUEUED | Run is in global thread pool queue, waiting for a worker |
-| PENDING | Run is blocked by per-script concurrency limit (`maxConcurrentRuns`) |
+| PENDING | Waiting for a per-script execution slot or for the previous run to finish |
 | RUNNING | Run is actively executing |
 | COMPLETED | Run finished successfully |
 | FAILED | Run finished with error |

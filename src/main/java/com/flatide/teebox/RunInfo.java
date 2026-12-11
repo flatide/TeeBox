@@ -10,6 +10,10 @@ import java.util.Map;
 
 public class RunInfo {
     public String runId;
+    /** Client-supplied predecessor of this run, persisted with its first accepted record. */
+    public String previousRunId;
+    /** The accepted successor. A predecessor can outlive a successor cancelled while waiting. */
+    String successorRunId;
     public String scriptPath;
     public String scriptId;
     public String version;
@@ -78,6 +82,8 @@ public class RunInfo {
     public RunInfo copy() {
         RunInfo copy = new RunInfo();
         copy.runId = runId;
+        copy.previousRunId = previousRunId;
+        copy.successorRunId = successorRunId;
         copy.scriptPath = scriptPath;
         copy.scriptId = scriptId;
         copy.version = version;

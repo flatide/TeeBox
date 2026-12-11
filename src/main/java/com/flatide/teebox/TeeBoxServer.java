@@ -426,7 +426,8 @@ public class TeeBoxServer {
                     }
                     boolean immediate = "on".equals(form.get("immediate")) || "true".equals(form.get("immediate"));
                     runManager.updateScriptSettings(scriptId, Math.max(0, maxConcurrent), immediate,
-                        form.get("alias"));
+                        form.get("alias"), form.containsKey("duplicateRunPolicy")
+                            ? DuplicateRunPolicy.parse(form.get("duplicateRunPolicy")) : null);
                     redirect(exchange, "/admin/scripts/" + urlPath(scriptId));
                     return;
                 }
@@ -1231,6 +1232,12 @@ public class TeeBoxServer {
             } catch (IllegalArgumentException e) {
                 TeeBoxLog.warn("API", "Bad request: " + e.getMessage());
                 writeJson(exchange, HttpURLConnection.HTTP_BAD_REQUEST, errorMap(e.getMessage()));
+            } catch (PreviousRunConflict e) {
+                Map<String, Object> conflict = errorMap(e.getMessage());
+                conflict.put("previousRunId", e.previousRunId);
+                conflict.put("previousRunStatus", e.previousRunStatus);
+                if (e.successorRunId != null) conflict.put("successorRunId", e.successorRunId);
+                writeJson(exchange, HttpURLConnection.HTTP_CONFLICT, conflict);
             } catch (IllegalStateException e) {
                 TeeBoxLog.warn("API", "Rejected: " + e.getMessage());
                 writeJson(exchange, HttpURLConnection.HTTP_CONFLICT, errorMap(e.getMessage()));
@@ -1793,17 +1800,24 @@ public class TeeBoxServer {
         if ("PUT".equals(method) && path.startsWith("/api/publisher/scripts/") && path.endsWith("/settings")) {
             String scriptId = path.substring("/api/publisher/scripts/".length(), path.length() - "/settings".length());
             Map<String, Object> raw = parseJsonBody(exchange);
-            int maxConcurrent = 0;
+            Integer maxConcurrent = 0;
             Object maxObj = raw.get("maxConcurrentRuns");
-            if (maxObj instanceof Number) maxConcurrent = ((Number) maxObj).intValue();
-            boolean immediate = Boolean.TRUE.equals(raw.get("immediate"));
+            if (maxObj instanceof Number) maxConcurrent = Math.max(0, ((Number) maxObj).intValue());
+            Boolean immediate = Boolean.TRUE.equals(raw.get("immediate"));
+            DuplicateRunPolicy policy = null;
+            if (raw.containsKey("duplicateRunPolicy")) {
+                policy = DuplicateRunPolicy.parse(raw.get("duplicateRunPolicy"));
+                // A policy-only update preserves the script's scheduling settings. Legacy PUT
+                // bodies retain their existing defaults for omitted scheduling fields.
+                if (!raw.containsKey("maxConcurrentRuns")) maxConcurrent = null;
+                if (!raw.containsKey("immediate")) immediate = null;
+            }
             Object aliasObj = raw.get("alias");
             if (aliasObj != null && !(aliasObj instanceof String)) {
                 throw new IllegalArgumentException("alias must be a string");
             }
             String alias = aliasObj instanceof String ? (String) aliasObj : null;
-            ScriptInfo info = runManager.updateScriptSettings(scriptId, Math.max(0, maxConcurrent),
-                immediate, alias);
+            ScriptInfo info = runManager.updateScriptSettings(scriptId, maxConcurrent, immediate, alias, policy);
             writeJson(exchange, HttpURLConnection.HTTP_OK, info);
             return;
         }
@@ -1854,6 +1868,7 @@ public class TeeBoxServer {
 
     /** HTTP header carrying the submitter identity on API run submits (optional; null = anonymous). */
     static final String USER_HEADER = "X-TeeBox-User";
+    static final String PREVIOUS_RUN_HEADER = "X-TeeBox-Previous-Run-Id";
     private static final int USER_ID_MAX_LENGTH = 128;
 
     private RunRequest parseScriptRunRequest(HttpExchange exchange, String scriptId) throws IOException {
@@ -1865,6 +1880,13 @@ public class TeeBoxServer {
         parseRunOptions(raw, request);
         request.callback = parseCallback(raw.get("callback"));
         request.userId = sanitizeUserId(exchange.getRequestHeaders().getFirst(USER_HEADER));
+        List<String> previousIds = exchange.getRequestHeaders().get(PREVIOUS_RUN_HEADER);
+        if (previousIds != null) {
+            if (previousIds.size() != 1 || previousIds.get(0).isBlank() || previousIds.get(0).contains(",")) {
+                throw new IllegalArgumentException(PREVIOUS_RUN_HEADER + " requires a single runId");
+            }
+            request.previousRunId = previousIds.get(0).trim();
+        }
         request.origin = "api";
         request.clientAddress = submitClientAddress(exchange);
         return request;
@@ -2260,6 +2282,7 @@ public class TeeBoxServer {
         }
         Map<String, Object> status = new LinkedHashMap<String, Object>();
         status.put("runId", run.runId);
+        status.put("previousRunId", run.previousRunId);
         status.put("scriptId", run.scriptId);
         status.put("version", run.version);
         status.put("imports", run.imports != null ? run.imports : java.util.Collections.emptyList());
@@ -2500,6 +2523,7 @@ public class TeeBoxServer {
     private Map<String, Object> buildClientRunSummary(RunInfo run) {
         Map<String, Object> summary = new LinkedHashMap<String, Object>();
         summary.put("runId", run.runId);
+        summary.put("previousRunId", run.previousRunId);
         summary.put("scriptId", run.scriptId);
         summary.put("version", run.version);
         summary.put("imports", run.imports != null ? run.imports : java.util.Collections.emptyList());

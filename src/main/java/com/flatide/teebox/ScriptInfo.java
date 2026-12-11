@@ -14,6 +14,7 @@ public class ScriptInfo {
     public long updatedAt;
     public int maxConcurrentRuns;   // 0 = unlimited (use global limit)
     public boolean immediate;       // bypass global queue
+    public DuplicateRunPolicy duplicateRunPolicy = DuplicateRunPolicy.REJECT;
     public long deletedAt;          // 0 = active; > 0 = soft-deleted timestamp (ms)
     public String owner;            // admin-UI username of the first registrant; null = legacy/API (admin-only in UI)
     public List<ScriptVersionInfo> versions = new ArrayList<ScriptVersionInfo>();
@@ -28,6 +29,7 @@ public class ScriptInfo {
         copy.updatedAt = updatedAt;
         copy.maxConcurrentRuns = maxConcurrentRuns;
         copy.immediate = immediate;
+        copy.duplicateRunPolicy = duplicateRunPolicy;
         copy.deletedAt = deletedAt;
         copy.owner = owner;
         for (ScriptVersionInfo version : versions) {

@@ -365,6 +365,7 @@ Run/Debug Props도 자동으로 채우지 않습니다. **JSON Schema** 편집�
 
 - **maxConcurrentRuns**: 해당 스크립트의 최대 동시 실행 수 (0 = 무제한, 글로벌 제한 사용)
 - **immediate**: true로 설정하면 글로벌 큐를 우회하여 별도 스레드 풀에서 실행. 스크립트별 동시 실행 한도(`maxConcurrentRuns`)는 동일하게 적용됩니다.
+- **duplicateRunPolicy**는 클라이언트가 `X-TeeBox-Previous-Run-Id`로 지정한 실행이 아직 진행 중일 때 적용됩니다. 기본값 `reject`는 새 요청에 HTTP 409를 반환합니다. `cancel`은 지정한 실행에 취소를 요청하고 종료된 뒤 새 실행을 시작합니다. 설정을 갱신할 때 이 필드를 생략하면 기존 정책을 유지합니다.
 
 `immediate` 설정은 글로벌 큐만 우회하며 스크립트별 동시 실행 한도는 동일하게 적용됩니다. `immediate` 플래그는 사용할 executor만 결정하며, 동시 실행 제한 적용 여부에는 영향을 주지 않습니다.
 
@@ -381,8 +382,10 @@ Admin UI (스크립트 상세 → Execution Settings) 또는 REST API로 설정:
 # 최대 3개 동시 실행 설정
 curl -X PUT http://host:18080/api/publisher/scripts/my-script/settings \
   -H 'Content-Type: application/json' \
-  -d '{"maxConcurrentRuns": 3, "immediate": false}'
+  -d '{"maxConcurrentRuns": 3, "immediate": false, "duplicateRunPolicy": "reject"}'
 ```
+
+중복 처리 정책만 바꾸려면 같은 주소로 `{"duplicateRunPolicy":"cancel"}`을 보내면 됩니다. 스크립트의 동시 실행 한도와 즉시 실행 설정은 유지됩니다.
 
 스크립트별 제한 초과 시 새 run은 PENDING 상태로 대기하며, 이전 run 완료 시 자동으로 다음 run이 실행됩니다.
 
@@ -393,7 +396,7 @@ Run은 다음 상태를 거칩니다:
 | 상태 | 의미 |
 |------|------|
 | QUEUED | 글로벌 스레드 풀 큐에서 worker 대기 중 |
-| PENDING | 스크립트별 동시 실행 한도(`maxConcurrentRuns`)에 도달하여 대기 중 |
+| PENDING | 스크립트별 실행 슬롯 또는 이전 실행의 종료를 기다리는 중 |
 | RUNNING | 실행 중 |
 | COMPLETED | 성공 완료 |
 | FAILED | 에러로 종료 |

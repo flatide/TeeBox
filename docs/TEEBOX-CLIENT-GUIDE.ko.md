@@ -233,6 +233,7 @@ Map<String, Object> oneActive = teebox.getActiveScript("calc_sum");
   "updatedAt": 1781670773741,
   "maxConcurrentRuns": 4,       // 0 = 무제한(기본)
   "immediate": false,           // true = 글로벌 큐 우회 즉시 실행
+  "duplicateRunPolicy": "reject", // 이전 runId를 보낸 중복 요청의 처리 방식
   "deletedAt": 0,               // 0 = 미삭제, >0 = soft-delete 시각
   "versions": [                 // 최신 버전이 앞쪽
     {
@@ -366,6 +367,27 @@ teebox.runAndStream("export_pdf", null, props, out, 60000L, "batch-svc");
 > **스크립트 안에서 props 접근**: 제출한 `props` 의 각 키는 스크립트에서 **개별 변수**로 바로 읽힙니다(예: `props={"a":40,"b":2}` → `a`, `b`). 추가로 입력 전체는 예약 객체 **`_PROPS`** 로 한 번에 접근할 수 있습니다 — `PRINT(_PROPS)`, `JSON_FORMAT(_PROPS)`(전체 덤프/디버깅), `KEYS(_PROPS)`(순회), `_PROPS.a`(개별), `return {"echo": _PROPS}`(그대로 전달). 함수/`multi` 내부에서는 `::_PROPS` 를 쓰세요.
 >
 > **시스템 변수 `_SYS`**: TeeBox 는 각 run 마다 예약 객체 **`_SYS = {runId, scriptId, version}`** 을 주입합니다. 스크립트에서 자신의 run id 등을 알 수 있습니다 — `_SYS.runId`, `_SYS.scriptId`, `_SYS.version`(함수 내부에서는 `::_SYS.runId`). `_SYS` 는 전역 변수로 주입되며 **`_PROPS` 에는 포함되지 않습니다**(사용자 입력만). 예: `PRINT("내 runId:", _SYS.runId)`.
+
+#### 같은 작업의 중복 제출 방지
+
+클라이언트는 작업별로 마지막에 접수된 `runId`를 보관합니다. 예를 들어 주문별로 같은 스크립트를 실행한다면 주문마다 별도로 보관합니다. 첫 요청에서는 헤더를 생략하고, 같은 주문의 다음 요청에 `X-TeeBox-Previous-Run-Id`로 보냅니다. 새 요청이 HTTP 202로 접수되면 반환된 `runId`로 갱신합니다.
+
+```java
+Map<String, Object> next = teebox.submitRun("order_export", null, props, null, null, previousRunId);
+String nextRunId = (String) next.get("runId");
+```
+
+| 이전 실행 상태 | 기본값 `reject` | `cancel` |
+|---|---|---|
+| `PENDING`, `QUEUED`, `RUNNING` | HTTP 409. 이전 실행을 계속합니다. | HTTP 202. 이전 실행에 취소를 요청하고 종료된 뒤 새 실행을 시작합니다. |
+| 종료, 후속 실행 없음 | HTTP 202 | HTTP 202 |
+| 이미 후속 실행이 접수됨 | HTTP 409와 `successorRunId` | HTTP 409와 `successorRunId` |
+
+교체 시 대기 기준은 TeeBox의 run 종료 시점입니다. 기존 실행이 시작한 `SHELL` 프로세스의 정리는 비동기로 계속될 수 있습니다.
+
+응답을 받기 전에 연결이 끊겼다면 같은 이전 ID로 재시도하세요. 이미 접수된 경우 Java 클라이언트의 `TeeBoxClient.PreviousRunConflictException.getSuccessorRunId()`로 그 실행을 조회할 수 있습니다. 이전 실행이 진행 중이어서 거절된 경우에는 이 값이 `null`이고 `getPreviousRunStatus()`에 상태가 담깁니다.
+
+헤더에는 같은 스크립트의 보관 중인 일반 실행 ID 하나를 사용합니다. 스크립트 버전과 입력은 달라도 됩니다. 알 수 없는 ID, 다른 스크립트의 ID 또는 디버그 실행 ID를 보내면 HTTP 400입니다. 운영자는 스크립트 상세의 **Execution Settings** 또는 Publisher API의 `duplicateRunPolicy`에서 정책을 설정합니다.
 
 #### `submitRun(...)` 응답 예시 (HTTP 202, 제출 직후)
 
@@ -871,6 +893,7 @@ try {
 | `addScriptVersionWithAlias(scriptId, version, content, description, alias, activate)` | `Map` | 명시 버전 + description + 스크립트 단위 alias 변경 |
 | `activateScriptVersion(scriptId, version)` | `Map` | 활성 버전 변경 |
 | `updateScriptSettings(scriptId, maxConcurrentRuns, immediate, alias)` | `Map` | 실행 설정을 교체하고 스크립트 단위 alias 설정/삭제 |
+| `updateScriptSettings(scriptId, maxConcurrentRuns, immediate, alias, duplicateRunPolicy)` | `Map` | 스크립트의 중복 요청 정책을 함께 설정. `null`이면 기존 정책 유지 |
 | `listScripts()` | `List<Object>` | 전체 스크립트 목록 |
 | `listScriptCatalog()` | `List<Object>` | Client 토큰 카탈로그: scriptId, alias, activeVersion, hasInputSchema |
 | `getScriptInputs(scriptId)` / `getScriptInputs(scriptId, version)` | `Map` | Client 토큰으로 입력 정의 조회; 버전 생략 시 active 선택 |
@@ -893,6 +916,7 @@ try {
 | `submitRun(scriptId, version, props)` | `Map`(`runId`) | 버전 지정 제출 |
 | `submitRun(scriptId, version, props, callbackUrl)` | `Map`(`runId`) | 제출 + run 종료 webhook 을 `callbackUrl` 로 POST 요청(서버에 webhook 활성화 + host allowlist 필요, 아니면 HTTP 400). §7.2 참고 |
 | `submitRun(scriptId, version, props, callbackUrl, userId)` | `Map`(`runId`) | **제출자 id**(`userId`, null 허용)까지 받는 전체 형태. `X-TeeBox-User` 헤더로 전송되며 TeeBox 가 run 에 기록 — admin Runs 화면에 표시되고 run 상태/요약 응답에 `submittedBy` 로 반환됩니다. 표시/감사용이며 인증이 아닙니다. `runAndWait(..., timeoutMs, userId)` / `runAndStream(..., timeoutMs, userId)` 오버로드도 제출 시 함께 전달 |
+| `submitRun(scriptId, version, props, callbackUrl, userId, previousRunId)` | `Map`(`runId`) | 같은 작업의 이전 실행 ID를 헤더로 전송. `runAndWait`, `runAndStream`도 `userId` 다음에 `previousRunId`를 받음 |
 | `getRun(runId)` | `Map` | 전체 요약(`published`·`resultSummary` 포함) |
 | `getRunStatus(runId)` | `Map` | 상태/타임스탬프만(가벼운 폴링용) |
 | `getRunResult(runId)` | `Map` | 결과(`resultData` + 봉투 `result`). 스트림 결과면 redact된 디스크립터 |
