@@ -35,7 +35,7 @@ import com.flatide.teebox.client.TeeBoxClient;
 Build the jar from the TeeBox repository.
 
 ```bash
-./gradlew clientJar          # → build/libs/teebox-client-<version>.jar  (e.g. teebox-client-1.50.0.jar)
+./gradlew clientJar          # → build/libs/teebox-client-<version>.jar  (e.g. teebox-client-1.51.0.jar)
 ./gradlew clientSourcesJar   # (optional) sources jar for IDE source attachment
 ```
 
@@ -49,7 +49,7 @@ Example of adding the jar to the host build:
 ```groovy
 // Gradle
 dependencies {
-    implementation files('libs/teebox-client-1.50.0.jar')
+    implementation files('libs/teebox-client-1.51.0.jar')
 }
 ```
 
@@ -58,7 +58,7 @@ dependencies {
 <dependency>
   <groupId>com.flatide</groupId>
   <artifactId>teebox-client</artifactId>
-  <version>1.50.0</version>
+  <version>1.51.0</version>
 </dependency>
 ```
 
@@ -366,7 +366,7 @@ teebox.runAndStream("export_pdf", null, props, out, 60000L, "batch-svc");
 >
 > **System variable `_SYS`**: TeeBox injects a reserved object **`_SYS = {runId, scriptId, version}`** into every run. The script can learn its own run id and so on — `_SYS.runId`, `_SYS.scriptId`, `_SYS.version` (inside a function use `::_SYS.runId`). `_SYS` is injected as a global variable and is **not included in `_PROPS`** (which holds user input only). e.g. `PRINT("my runId:", _SYS.runId)`.
 
-#### Guarding a job against duplicate submissions
+#### Guarding a job against duplicate submissions (1.51.0)
 
 Keep the last accepted `runId` for each job. For example, if the script exports orders, keep a separate id for each order. Omit the header on the first submission. On a subsequent submission for the same order, send that id in `X-TeeBox-Previous-Run-Id`. Save the new `runId` on HTTP 202.
 

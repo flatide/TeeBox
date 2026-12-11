@@ -35,7 +35,7 @@ import com.flatide.teebox.client.TeeBoxClient;
 TeeBox 저장소에서 jar 를 빌드합니다.
 
 ```bash
-./gradlew clientJar          # → build/libs/teebox-client-<버전>.jar  (예: teebox-client-1.50.0.jar)
+./gradlew clientJar          # → build/libs/teebox-client-<버전>.jar  (예: teebox-client-1.51.0.jar)
 ./gradlew clientSourcesJar   # (선택) IDE 소스 첨부용 sources jar
 ```
 
@@ -49,7 +49,7 @@ TeeBox 저장소에서 jar 를 빌드합니다.
 ```groovy
 // Gradle
 dependencies {
-    implementation files('libs/teebox-client-1.50.0.jar')
+    implementation files('libs/teebox-client-1.51.0.jar')
 }
 ```
 
@@ -58,7 +58,7 @@ dependencies {
 <dependency>
   <groupId>com.flatide</groupId>
   <artifactId>teebox-client</artifactId>
-  <version>1.50.0</version>
+  <version>1.51.0</version>
 </dependency>
 ```
 
@@ -368,7 +368,7 @@ teebox.runAndStream("export_pdf", null, props, out, 60000L, "batch-svc");
 >
 > **시스템 변수 `_SYS`**: TeeBox 는 각 run 마다 예약 객체 **`_SYS = {runId, scriptId, version}`** 을 주입합니다. 스크립트에서 자신의 run id 등을 알 수 있습니다 — `_SYS.runId`, `_SYS.scriptId`, `_SYS.version`(함수 내부에서는 `::_SYS.runId`). `_SYS` 는 전역 변수로 주입되며 **`_PROPS` 에는 포함되지 않습니다**(사용자 입력만). 예: `PRINT("내 runId:", _SYS.runId)`.
 
-#### 같은 작업의 중복 제출 방지
+#### 같은 작업의 중복 제출 방지 (1.51.0)
 
 클라이언트는 작업별로 마지막에 접수된 `runId`를 보관합니다. 예를 들어 주문별로 같은 스크립트를 실행한다면 주문마다 별도로 보관합니다. 첫 요청에서는 헤더를 생략하고, 같은 주문의 다음 요청에 `X-TeeBox-Previous-Run-Id`로 보냅니다. 새 요청이 HTTP 202로 접수되면 반환된 `runId`로 갱신합니다.
 

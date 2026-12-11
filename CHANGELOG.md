@@ -2,7 +2,10 @@
 
 All notable changes to TeeBox are documented here.
 
-## Unreleased
+## 1.51.0
+
+**471 TeeBox tests (plus 79 admin UI script tests) green. Packaged with propertee2 0.54.0 at
+`622ce4b78071`.**
 
 A client can guard a job against duplicate submissions: it names the job's previous run, and the
 script's policy decides what happens while that run is unfinished.
@@ -30,6 +33,8 @@ script's policy decides what happens while that run is unfinished.
   duplicateRunPolicy)`; null keeps the saved policy.
 - Docs: operations guide (settings, the PENDING status), client guides (a section on guarding a
   job), swagger.
+- **Embedded engine upgraded to propertee2 0.54.0.** No change for scripts: 0.54.0 adds the CLI's
+  `--check` and `Engine.check(source)`, which TeeBox does not use.
 
 ## 1.50.0
 
