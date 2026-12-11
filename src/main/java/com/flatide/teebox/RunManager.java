@@ -263,55 +263,63 @@ public class RunManager {
      *  releasing the admission lock. */
     private boolean acceptSubmission(PendingRun submission, DuplicateRunPolicy policy) {
         RunInfo run = submission.run;
-        if (run.previousRunId == null) {
-            // An independent run claims nothing, so its first write happens outside the lock and
-            // submits do not wait on one another's disk write. The admission decision still runs
-            // under the lock with an authoritative re-check: shutdown() flips the flag and closes
-            // the executors under the same lock, so a submit that passed the entry check can
-            // neither park a PENDING run after shutdown began nor reach a closed executor.
-            registerUnderNewId(run, false);
+        if (run.previousRunId != null && runRegistry.getRawRun(run.previousRunId) != null) {
             synchronized (lifecycleLock) {
-                if (shutdownRequested || draining) {
-                    runRegistry.markFailed(run, "Server is shutting down; run rejected before start");
-                    throw new IllegalStateException("Server is shutting down; new runs are rejected");
+                // A purge can remove the record while this submit waits for the lock.
+                RunInfo previous = runRegistry.getRawRun(run.previousRunId);
+                if (previous != null) {
+                    return acceptSuccessor(submission, previous, policy);
                 }
-                enqueueRun(submission);
             }
-            return false;
         }
+
+        // An independent run claims nothing, so its first write happens outside the lock and
+        // submits do not wait on one another's disk write.
+        run.previousRunId = null;
+        registerUnderNewId(run, false);
         synchronized (lifecycleLock) {
             if (shutdownRequested || draining) {
+                runRegistry.markFailed(run, "Server is shutting down; run rejected before start");
                 throw new IllegalStateException("Server is shutting down; new runs are rejected");
             }
-            RunInfo previous = runRegistry.getRawRun(run.previousRunId);
-            if (previous == null || previous.debug || !run.scriptId.equals(previous.scriptId)) {
-                throw new IllegalArgumentException("previousRunId must identify a retained run of script " + run.scriptId);
-            }
-            boolean cancelPrevious;
-            synchronized (previous) {
-                cancelPrevious = !RunRegistry.isTerminal(previous.status);
-                if (previous.successorRunId != null || (cancelPrevious && policy != DuplicateRunPolicy.CANCEL)) {
-                    throw new PreviousRunConflict(previous.runId, previous.status, previous.successorRunId);
-                }
-            }
-            if (cancelPrevious || isWaitingForPrevious(previous)) {
-                run.status = RunStatus.PENDING;
-            }
-
-            // Claim the predecessor only after the successor's first record is on disk. A failed
-            // submission leaves the previous run available and running. One id admits one successor.
-            registerUnderNewId(run, false);
-            synchronized (previous) {
-                previous.successorRunId = run.runId;
-                runRegistry.markDirty(previous);
-            }
-            if (run.status == RunStatus.PENDING) {
-                waitingForPrevious.put(run.previousRunId, submission);
-            } else {
-                enqueueRun(submission);
-            }
-            return cancelPrevious;
+            enqueueRun(submission);
         }
+        return false;
+    }
+
+    /** Caller holds lifecycleLock from lookup through claiming the predecessor. */
+    private boolean acceptSuccessor(PendingRun submission, RunInfo previous, DuplicateRunPolicy policy) {
+        RunInfo run = submission.run;
+        if (shutdownRequested || draining) {
+            throw new IllegalStateException("Server is shutting down; new runs are rejected");
+        }
+        if (previous.debug || !run.scriptId.equals(previous.scriptId)) {
+            throw new IllegalArgumentException("previousRunId must identify a non-debug run of script " + run.scriptId);
+        }
+        boolean cancelPrevious;
+        synchronized (previous) {
+            cancelPrevious = !RunRegistry.isTerminal(previous.status);
+            if (previous.successorRunId != null || (cancelPrevious && policy != DuplicateRunPolicy.CANCEL)) {
+                throw new PreviousRunConflict(previous.runId, previous.status, previous.successorRunId);
+            }
+        }
+        if (cancelPrevious || isWaitingForPrevious(previous)) {
+            run.status = RunStatus.PENDING;
+        }
+
+        // Claim the predecessor only after the successor's first record is on disk. A failed
+        // submission leaves the previous run available and running. One id admits one successor.
+        registerUnderNewId(run, false);
+        synchronized (previous) {
+            previous.successorRunId = run.runId;
+            runRegistry.markDirty(previous);
+        }
+        if (run.status == RunStatus.PENDING) {
+            waitingForPrevious.put(run.previousRunId, submission);
+        } else {
+            enqueueRun(submission);
+        }
+        return cancelPrevious;
     }
 
     /** Admit a run whose predecessor has finished to the existing script limit and executor. */

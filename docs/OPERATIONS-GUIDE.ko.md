@@ -365,7 +365,7 @@ Run/Debug Props도 자동으로 채우지 않습니다. **JSON Schema** 편집�
 
 - **maxConcurrentRuns**: 해당 스크립트의 최대 동시 실행 수 (0 = 무제한, 글로벌 제한 사용)
 - **immediate**: true로 설정하면 글로벌 큐를 우회하여 별도 스레드 풀에서 실행. 스크립트별 동시 실행 한도(`maxConcurrentRuns`)는 동일하게 적용됩니다.
-- **duplicateRunPolicy**는 클라이언트가 `X-TeeBox-Previous-Run-Id`로 지정한 실행이 아직 진행 중일 때 적용됩니다. 기본값 `reject`는 새 요청에 HTTP 409를 반환합니다. `cancel`은 지정한 실행에 취소를 요청하고 종료된 뒤 새 실행을 시작합니다. 설정을 갱신할 때 이 필드를 생략하면 기존 정책을 유지합니다.
+- **duplicateRunPolicy**는 클라이언트가 `X-TeeBox-Previous-Run-Id`로 지정한 실행이 아직 진행 중일 때 적용됩니다. 기본값 `reject`는 새 요청에 HTTP 409를 반환합니다. `cancel`은 지정한 실행에 취소를 요청하고 종료된 뒤 새 실행을 시작합니다. 지정한 ID가 없거나 보관 기간이 지나 삭제된 경우 두 정책 모두 새 요청을 독립 실행으로 접수합니다. 설정을 갱신할 때 이 필드를 생략하면 기존 정책을 유지합니다.
 
 `immediate` 설정은 글로벌 큐만 우회하며 스크립트별 동시 실행 한도는 동일하게 적용됩니다. `immediate` 플래그는 사용할 executor만 결정하며, 동시 실행 제한 적용 여부에는 영향을 주지 않습니다.
 

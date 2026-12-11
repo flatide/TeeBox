@@ -66,7 +66,13 @@ public class PreviousRunSubmissionTest {
             IOException wrongScript = assertThrows(IOException.class,
                 () -> submit(client, "work", "2", independent));
             assertTrue(wrongScript.getMessage(), wrongScript.getMessage().contains("HTTP 400"));
-            assertThrows(IOException.class, () -> submit(client, "work", "2", "unknown"));
+            RunInfo debug = manager.prepareScriptDebug("work", "2", null, Map.of(), 1000, false, "tester").run;
+            try {
+                IOException debugId = assertThrows(IOException.class, () -> submit(client, "work", "2", debug.runId));
+                assertTrue(debugId.getMessage(), debugId.getMessage().contains("HTTP 400"));
+            } finally {
+                manager.discardTransientDebugRun(debug.runId);
+            }
             assertThrows(IOException.class, () -> submit(client, "work", "999", running));
             assertEquals(RunStatus.RUNNING, manager.getRun(running).status);
             assertEquals(4, manager.countRuns(null));
@@ -87,6 +93,31 @@ public class PreviousRunSubmissionTest {
             assertEquals(RunStatus.RUNNING, manager.getRun(independent).status);
             client.cancelRun(independent);
             awaitStatus(manager, nextPending, RunStatus.COMPLETED);
+        } finally {
+            stopServer(server);
+        }
+    }
+
+    @Test
+    public void repeatedUnknownPreviousRunIdStartsIndependentRunsUnderEitherPolicy() throws Exception {
+        Path dataDir = Files.createTempDirectory("unknown-previous-run");
+        TeeBoxServer server = startServer(dataDir.toFile());
+        try {
+            TeeBoxClient client = new TeeBoxClient(baseUrl(server));
+            client.registerScript("work", SLOW, true);
+            for (String policy : List.of("reject", "cancel")) {
+                client.updateScriptSettings("work", 0, true, "", policy);
+                String first = submit(client, "work", null, "unknown");
+                String second = submit(client, "work", null, "unknown");
+                assertNotEquals(first, second);
+                for (String id : List.of(first, second)) {
+                    awaitStatus(server.getRunManager(), id, RunStatus.RUNNING);
+                    assertNull(client.getRun(id).get("previousRunId"));
+                    Path file = dataDir.resolve("runs").resolve(id + ".json");
+                    JsonObject saved = JsonParser.parseString(Files.readString(file)).getAsJsonObject();
+                    assertFalse(saved.has("previousRunId"));
+                }
+            }
         } finally {
             stopServer(server);
         }
@@ -281,13 +312,13 @@ public class PreviousRunSubmissionTest {
     }
 
     /**
-     * Only a guarded submit writes its first record under the admission lock: an independent one is
-     * on disk while the lock is held elsewhere, and both are admitted once it is released.
+     * Submissions with no predecessor or a missing predecessor register before taking the
+     * admission lock. A submission referencing a retained predecessor registers under the lock.
      */
     @Test
     public void onlyAGuardedSubmitRegistersUnderTheAdmissionLock() throws Exception {
         RunManager manager = new RunManager(Files.createTempDirectory("previous-run-lock").toFile(), 2);
-        try (var submitter = Executors.newFixedThreadPool(2)) {
+        try (var submitter = Executors.newFixedThreadPool(3)) {
             manager.registerScriptVersion("s", "1", QUICK, null, List.of(), true);
             String first = manager.submit(request("1", null)).runId;
             awaitStatus(manager, first, RunStatus.COMPLETED);
@@ -295,18 +326,25 @@ public class PreviousRunSubmissionTest {
             field.setAccessible(true);
             Object lock = field.get(manager);
             Future<RunInfo> independent;
+            Future<RunInfo> missingPrevious;
             Future<RunInfo> guarded;
             synchronized (lock) {
                 independent = submitter.submit(() -> manager.submit(request("1", null)));
+                missingPrevious = submitter.submit(() -> manager.submit(request("1", "unknown")));
                 guarded = submitter.submit(() -> manager.submit(request("1", first)));
                 long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
-                while (manager.countRuns(null) < 2 && System.nanoTime() < deadline) Thread.sleep(10);
+                while (manager.countRuns(null) < 3 && System.nanoTime() < deadline) Thread.sleep(10);
                 Thread.sleep(200);
-                assertEquals(2, manager.countRuns(null));
+                assertEquals(3, manager.countRuns(null));
+                assertTrue(manager.listRuns().stream().allMatch(run -> run.previousRunId == null));
                 assertFalse(independent.isDone());
+                assertFalse(missingPrevious.isDone());
                 assertFalse(guarded.isDone());
             }
             awaitStatus(manager, independent.get(10, TimeUnit.SECONDS).runId, RunStatus.COMPLETED);
+            RunInfo unlinked = missingPrevious.get(10, TimeUnit.SECONDS);
+            assertNull(unlinked.previousRunId);
+            awaitStatus(manager, unlinked.runId, RunStatus.COMPLETED);
             RunInfo successor = guarded.get(10, TimeUnit.SECONDS);
             assertEquals(first, successor.previousRunId);
             awaitStatus(manager, successor.runId, RunStatus.COMPLETED);

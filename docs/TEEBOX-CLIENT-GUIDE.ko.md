@@ -379,15 +379,16 @@ String nextRunId = (String) next.get("runId");
 
 | 이전 실행 상태 | 기본값 `reject` | `cancel` |
 |---|---|---|
+| 알 수 없는 ID 또는 보관 기간이 지나 삭제된 실행 | HTTP 202, 독립 실행 | HTTP 202, 독립 실행 |
 | `PENDING`, `QUEUED`, `RUNNING` | HTTP 409. 이전 실행을 계속합니다. | HTTP 202. 이전 실행에 취소를 요청하고 종료된 뒤 새 실행을 시작합니다. |
 | 종료, 후속 실행 없음 | HTTP 202 | HTTP 202 |
 | 이미 후속 실행이 접수됨 | HTTP 409와 `successorRunId` | HTTP 409와 `successorRunId` |
 
 교체 시 대기 기준은 TeeBox의 run 종료 시점입니다. 기존 실행이 시작한 `SHELL` 프로세스의 정리는 비동기로 계속될 수 있습니다.
 
-응답을 받기 전에 연결이 끊겼다면 같은 이전 ID로 재시도하세요. 이미 접수된 경우 Java 클라이언트의 `TeeBoxClient.PreviousRunConflictException.getSuccessorRunId()`로 그 실행을 조회할 수 있습니다. 이전 실행이 진행 중이어서 거절된 경우에는 이 값이 `null`이고 `getPreviousRunStatus()`에 상태가 담깁니다.
+응답을 받기 전에 연결이 끊겼더라도 TeeBox에 이전 실행이 보관되어 있으면 같은 ID로 재시도해 접수된 후속 실행을 찾을 수 있습니다. Java 클라이언트에서는 `TeeBoxClient.PreviousRunConflictException.getSuccessorRunId()`로 그 ID를 확인합니다. 이전 실행이 진행 중이어서 거절된 경우에는 이 값이 `null`이고 `getPreviousRunStatus()`에 상태가 담깁니다.
 
-헤더에는 같은 스크립트의 보관 중인 일반 실행 ID 하나를 사용합니다. 스크립트 버전과 입력은 달라도 됩니다. 알 수 없는 ID, 다른 스크립트의 ID 또는 디버그 실행 ID를 보내면 HTTP 400입니다. 운영자는 스크립트 상세의 **Execution Settings** 또는 Publisher API의 `duplicateRunPolicy`에서 정책을 설정합니다.
+TeeBox에 해당 ID의 기록이 없으면 헤더를 생략했을 때처럼 같은 ID로 보낸 요청도 각각 독립 실행으로 접수합니다. TeeBox 1.51.0과 1.51.1 배포본에서는 이 경우 HTTP 400을 반환했습니다. 보관 중인 실행을 지정할 때는 스크립트 버전과 입력은 달라도 됩니다. 다른 스크립트의 보관 중인 실행이나 디버그 실행을 지정하면 HTTP 400입니다. 운영자는 스크립트 상세의 **Execution Settings** 또는 Publisher API의 `duplicateRunPolicy`에서 정책을 설정합니다.
 
 #### `submitRun(...)` 응답 예시 (HTTP 202, 제출 직후)
 

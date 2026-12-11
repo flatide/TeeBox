@@ -377,15 +377,16 @@ String nextRunId = (String) next.get("runId");
 
 | Previous run | Default `reject` | `cancel` |
 |---|---|---|
+| Unknown or purged | HTTP 202, independent run | HTTP 202, independent run |
 | `PENDING`, `QUEUED`, `RUNNING` | HTTP 409. The previous run continues. | HTTP 202. TeeBox requests cancellation and starts the new run after the previous one ends. |
 | Finished, with no successor | HTTP 202 | HTTP 202 |
 | Successor already accepted | HTTP 409 with `successorRunId` | HTTP 409 with `successorRunId` |
 
 A replacement waits for the TeeBox run to reach a terminal state. Cleanup of its `SHELL` processes can continue in the background.
 
-If the connection drops before you receive the response, retry with the same previous id. When TeeBox has already accepted a successor, the Java client exposes its id through `TeeBoxClient.PreviousRunConflictException.getSuccessorRunId()`. When the previous run is still active under the reject policy, this method returns `null` and `getPreviousRunStatus()` gives its status.
+If the connection drops, retrying with the same previous id can recover the accepted successor while TeeBox retains the previous run. The Java client exposes the successor through `TeeBoxClient.PreviousRunConflictException.getSuccessorRunId()`. When the previous run is still active under the reject policy, this method returns `null` and `getPreviousRunStatus()` gives its status.
 
-Supply one retained, non-debug run of the same script. Its version and inputs may differ. Unknown ids, ids from other scripts and debug run ids return HTTP 400. Operators can set `duplicateRunPolicy` in the script's **Execution Settings** or through the publisher API.
+If TeeBox has no record of the supplied id, each submission using that id starts an independent run, just as omitting the header would. The released TeeBox 1.51.0 and 1.51.1 builds returned HTTP 400 in this case. For a retained id, the script version and inputs may differ. A retained run of another script or a debug run returns HTTP 400. Operators can set `duplicateRunPolicy` in the script's **Execution Settings** or through the publisher API.
 
 #### `submitRun(...)` response example (HTTP 202, right after submit)
 

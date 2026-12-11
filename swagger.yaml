@@ -164,10 +164,11 @@ paths:
         - name: X-TeeBox-Previous-Run-Id
           in: header
           description: >-
-            Last accepted runId for this logical job. Omit for an independent job. The id must
-            identify a retained, non-debug run of this script (any version), or the request returns
-            400. An unfinished run triggers the script's duplicateRunPolicy. A finished run
-            accepts a successor. Reusing an id that already has a successor returns 409.
+            Last accepted runId for this logical job. Omit for an independent run. If the id is
+            unknown or the run has been purged, each submission with that id is also independent.
+            A retained run from another script or a debug run returns 400. For a retained run of
+            this script (any version), an unfinished run triggers duplicateRunPolicy and a finished
+            run accepts a successor. Reusing a retained id that already has a successor returns 409.
           schema:
             type: string
             minLength: 1
@@ -1167,7 +1168,7 @@ components:
           type: string
         previousRunId:
           type: string
-          description: Predecessor supplied on a guarded submission.
+          description: Predecessor found by TeeBox at submission. Independent runs omit this field.
         successorRunId:
           type: string
           description: Successor accepted for this run, when one exists.
@@ -1321,7 +1322,7 @@ components:
           type: string
         previousRunId:
           type: string
-          description: Predecessor supplied on a guarded submission.
+          description: Predecessor found by TeeBox at submission. Independent runs omit this field.
         scriptId:
           type: string
           nullable: true
@@ -1375,7 +1376,7 @@ components:
           type: string
         previousRunId:
           type: string
-          description: Predecessor supplied on a guarded submission.
+          description: Predecessor found by TeeBox at submission. Independent runs omit this field.
         scriptId:
           type: string
           nullable: true

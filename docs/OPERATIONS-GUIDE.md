@@ -381,7 +381,7 @@ Each script can have its own concurrency settings:
 
 - **maxConcurrentRuns**: Maximum number of simultaneous runs for this script (0 = unlimited, uses global limit)
 - **immediate**: When true, runs bypass the global queue and execute on a separate thread pool. The per-script concurrency limit (`maxConcurrentRuns`) still applies.
-- **duplicateRunPolicy** applies when a client supplies `X-TeeBox-Previous-Run-Id` and that run is unfinished. The default `reject` returns HTTP 409. With `cancel`, TeeBox requests cancellation of that run and starts the new run after the earlier one ends. Omitting the field on a settings update preserves the saved policy.
+- **duplicateRunPolicy** applies when a client supplies `X-TeeBox-Previous-Run-Id` and that run is unfinished. The default `reject` returns HTTP 409. With `cancel`, TeeBox requests cancellation of that run and starts the new run after the earlier one ends. If the supplied id is unknown or has been purged, either policy accepts the request as an independent run. Omitting the field on a settings update preserves the saved policy.
 
 Immediate scripts bypass the global thread pool queue but still respect the per-script concurrency limit. The `immediate` flag only controls which executor is used, not whether concurrency limits are enforced.
 

@@ -1930,6 +1930,10 @@ public class TeeBoxServerTest {
                 String runId = (String) client.submitRun("purge_run", null, new LinkedHashMap<String, Object>()).get("runId");
 
                 waitForRunAbsentFromList(testServer.baseUrl, runId, 8000L);
+                Map<String, Object> next = client.submitRun("purge_run", null, null, runId);
+                Assert.assertNotNull(next.get("runId"));
+                Assert.assertNotEquals(runId, next.get("runId"));
+                Assert.assertNull(next.get("previousRunId"));
             } finally {
                 testServer.close();
             }

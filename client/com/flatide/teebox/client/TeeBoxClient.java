@@ -558,8 +558,8 @@ public class TeeBoxClient {
     }
 
     /**
-     * Supply the last accepted runId for the same job in X-TeeBox-Previous-Run-Id. Null starts an
-     * independent run. A conflicting submit throws {@link PreviousRunConflictException}.
+     * Supply the last accepted runId for the same job in X-TeeBox-Previous-Run-Id. A null or
+     * unknown id starts an independent run. A conflicting submit throws {@link PreviousRunConflictException}.
      */
     public Map<String, Object> submitRun(String scriptId, String version, Map<String, Object> props,
                                          String callbackUrl, String userId, String previousRunId) throws IOException {
