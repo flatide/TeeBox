@@ -2,7 +2,10 @@
 
 All notable changes to TeeBox are documented here.
 
-## Unreleased
+## 1.52.0
+
+**491 TeeBox tests (plus 79 admin UI script tests) green. Packaged with propertee2 0.55.0 at
+`85cf487ac314`, as 1.51.2 was.**
 
 `SHELL` can run a command on another Unix host. Workers connect out to TeeBox; nothing listens on
 the worker host, and remote execution is off until hosts are configured.
