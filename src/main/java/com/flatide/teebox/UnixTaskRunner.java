@@ -62,7 +62,6 @@ public class UnixTaskRunner implements TaskRunner {
     /** The name the recording shell gives itself in what it says ({@code $0}). */
     private static final String RECORDING_SHELL_NAME = "teebox-task";
 
-    private final File taskBaseDir;
     private final File tasksDir;
     private final AtomicInteger taskCounter = new AtomicInteger(0);
     private final String taskIdPrefix;
@@ -70,8 +69,11 @@ public class UnixTaskRunner implements TaskRunner {
     private final ConcurrentHashMap<String, Task> tasks = new ConcurrentHashMap<String, Task>();
 
     public UnixTaskRunner(String baseDir) {
-        this.taskBaseDir = new File(baseDir);
-        this.tasksDir = new File(taskBaseDir, "tasks");
+        this(new File(baseDir, "tasks"));
+    }
+
+    UnixTaskRunner(File tasksDir) {
+        this.tasksDir = tasksDir;
         if (!tasksDir.exists()) {
             tasksDir.mkdirs();
         }
@@ -123,13 +125,23 @@ public class UnixTaskRunner implements TaskRunner {
         task.bindFiles(taskDir);
         writeCommandFiles(task, request);
         task.pid = launchDetached(task, request);
-        afterLaunch(task);
-        task.pgid = getProcessGroupId(task.pid);
-        task.status = TaskStatus.RUNNING;
-        awaitStartReady(task);
-        refreshOutputTimestamps(task);
-        tasks.put(taskId, task);
-        return task;
+        try {
+            writeFile(task.commandPidFile, task.pid + "\n");
+            afterLaunch(task);
+            task.pgid = getProcessGroupId(task.pid);
+            task.status = TaskStatus.RUNNING;
+            awaitStartReady(task);
+            refreshOutputTimestamps(task);
+            tasks.put(taskId, task);
+            return task;
+        } catch (RuntimeException e) {
+            // A failure after start() must not leave an untracked command running.
+            if (isProcessAlive(task.pid)) {
+                task.pgid = getProcessGroupId(task.pid);
+                terminateTask(task);
+            }
+            throw e;
+        }
     }
 
     /**
@@ -447,6 +459,9 @@ public class UnixTaskRunner implements TaskRunner {
             if (request.env != null && !request.env.isEmpty()) {
                 pb.environment().putAll(request.env);
             }
+            // Avoid accidental inheritance. This does not isolate the worker's credentials
+            // from a command running under the same OS account.
+            pb.environment().remove("TEEBOX_SHELL_WORKER_TOKEN");
             pb.redirectOutput(task.stdoutFile);
             if (request.mergeErrorToStdout) {
                 pb.redirectErrorStream(true);
@@ -455,9 +470,7 @@ public class UnixTaskRunner implements TaskRunner {
             }
 
             process = pb.start();
-            int pid = (int) process.pid();
-            writeFile(task.commandPidFile, pid + "\n");
-            return pid;
+            return (int) process.pid();
         } catch (Exception e) {
             throw new RuntimeException("Failed to launch task: " + e.getMessage(), e);
         } finally {

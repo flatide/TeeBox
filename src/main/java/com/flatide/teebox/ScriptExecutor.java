@@ -51,6 +51,7 @@ public class ScriptExecutor {
     public java.util.Set<String> knownFunctionNames() {
         BuiltinFunctions builtins = new BuiltinFunctions(null, null, null, null, platformProvider);
         java.util.Set<String> names = new java.util.TreeSet<String>(builtins.knownFunctionNames());
+        names.add("SHELL_HOST");
         if (streamSupport != null) {
             names.add("STREAM_FILE");
             names.add("THUMBNAIL");
@@ -140,6 +141,7 @@ public class ScriptExecutor {
             // otherwise one short script clears the task map used by every long-running SHELL().
             TaskRunner runTaskRunner = taskRunner != null ? new NonClosingTaskRunner(taskRunner) : null;
             BuiltinFunctions builtins = new BuiltinFunctions(stdout, stderr, runId, runTaskRunner, platformProvider);
+            builtins.register("SHELL_HOST", ScriptExecutor::shellHost);
             if (streamSupport != null) {
                 // Host builtin: STREAM_FILE(path, [contentType]) returns a small stream descriptor
                 // (raw object, no Result wrapper) that TeeBox streams directly. Lets a script return a
@@ -266,6 +268,53 @@ public class ScriptExecutor {
                 visitor.builtins.shutdown();
             }
         }
+    }
+
+    /** Build ordinary SHELL options. TeeBox consumes the host selector before starting the process. */
+    private static Object shellHost(List<Object> args) {
+        if (args.isEmpty() || args.size() > 2 || !(args.get(0) instanceof String name)) {
+            throw new IllegalArgumentException("SHELL_HOST() requires a host name and optional options object");
+        }
+        String host = RemoteShell.requireHost(name);
+        Map<String, Object> context = new LinkedHashMap<>();
+        Map<String, Object> env = new LinkedHashMap<>();
+        String workingDirectory = null;
+        if (args.size() == 2) {
+            if (!(args.get(1) instanceof Map<?, ?> options)) {
+                throw new IllegalArgumentException("SHELL_HOST() options must be an object");
+            }
+            for (var option : options.entrySet()) {
+                Object value = option.getValue();
+                switch (String.valueOf(option.getKey())) {
+                    case "cwd" -> {
+                        if (!(value instanceof String cwd) || !new File(cwd).isAbsolute()) {
+                            throw new IllegalArgumentException("SHELL_HOST() cwd must be an absolute path");
+                        }
+                        // The runtime stats a normal cwd locally. Only the worker should touch a
+                        // remote directory, especially one on a slow or unmounted filesystem.
+                        workingDirectory = cwd;
+                    }
+                    case "timeout" -> {
+                        if (!TypeChecker.isNumber(value)) {
+                            throw new IllegalArgumentException("SHELL_HOST() timeout must be a number");
+                        }
+                        context.put("timeout", value);
+                    }
+                    case "env" -> {
+                        if (!(value instanceof Map<?, ?> variables)) {
+                            throw new IllegalArgumentException("SHELL_HOST() env must be an object");
+                        }
+                        variables.forEach((key, item) -> env.put(String.valueOf(key), item));
+                    }
+                    default -> throw new IllegalArgumentException("Unknown SHELL_HOST() option: " + option.getKey());
+                }
+            }
+        }
+        env.put(RemoteShell.HOST_ENV, host);
+        env.remove(RemoteShell.CWD_ENV);
+        if (workingDirectory != null) env.put(RemoteShell.CWD_ENV, workingDirectory);
+        context.put("env", env);
+        return context;
     }
 
     /**

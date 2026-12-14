@@ -8,4 +8,5 @@ import com.flatide.propertee2.task.TaskInfo;
 public class TeeBoxTaskInfo extends TaskInfo {
     public String phase;
     public String lossReason;
+    public String shellHost;
 }

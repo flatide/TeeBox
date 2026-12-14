@@ -45,7 +45,10 @@ propertee.teebox.maxRuns=64
 | `port` | `18080` | Listening port |
 | `dataDir` | (required) | Data directory (runs, tasks, script-registry, users) |
 | `maxRuns` | `64` | Maximum number of concurrent runs |
-| `apiToken` | none | Bearer token shared across all APIs (fallback) |
+| `shellHosts` | empty | Comma-separated host names accepted by `SHELL_HOST` |
+| `shellWorkerToken.<host>` | none | Distinct, nonempty Bearer token required for each listed worker host |
+| `shellWorkerTimeoutMs` | `30s` | Inactivity timeout for the target host while queued and for the individual task after claim |
+| `apiToken` | none | Fallback Bearer token for the client, publisher and admin APIs |
 | `clientApiToken` | none | Token specific to `/api/client` |
 | `publisherApiToken` | none | Token specific to `/api/publisher` |
 | `adminApiToken` | none | Token specific to `/api/admin` |
@@ -111,8 +114,8 @@ Two JVM settings TeeBox depends on:
 The `/admin` HTML UI has its own cookie/session login, **independent of the API Bearer tokens**:
 
 - **No roster ⇒ fully open.** With no user roster (and no `adminUser` to seed one), the admin UI
-  requires no login — the closed-network default. Likewise, an API namespace with no token stays
-  unauthenticated. Review this posture before exposing TeeBox beyond a trusted network.
+  requires no login — the closed-network default. The client, publisher and admin APIs also allow
+  unauthenticated access when their effective tokens are empty. Review this posture before exposing TeeBox beyond a trusted network.
 - **Roster** — `dataDir/users/users.json`, a JSON array of `{"username": ..., "role":
   "admin"|"monitor"|"user"}`. Manage it from the admin UI (see below) or edit the file by hand; it is read
   fresh on every login, so hand-edits apply without a restart. Setting `adminUser` (and optionally
@@ -173,13 +176,14 @@ background work). A service manager can take that exit code as the failure. Typi
 
 ## 2. API Structure
 
-Three independent API namespaces, each with its own Bearer token authentication:
+The HTTP API has four namespaces. Worker requests use a dedicated Bearer token for each host.
 
 | Namespace | Path | Purpose |
 |-----------|------|---------|
 | Client | `/api/client` | Run submission and result retrieval |
 | Publisher | `/api/publisher` | Script registration and version management |
 | Admin | `/api/admin` | System inspection, run/task detail, kill operations |
+| Worker | `/api/worker/{host}` | Claim shell tasks, report progress and results, receive cancellation |
 
 Admin HTML UI: `/admin`
 
@@ -575,7 +579,7 @@ Target-id collisions, unknown sources, and soft-deleted sources are rejected wit
 
 ### Task Execution Model
 
-TeeBox spawns an external process (task) for every `SHELL()` call in a ProperTee script.
+By default, `SHELL()` runs on the TeeBox host. On Unix the local process tree looks like this.
 
 ```
 TeeBox (Java)
@@ -597,6 +601,42 @@ TeeBox (Java)
 - One task engine is shared by **all concurrent runs** and its lifecycle belongs to the server: a
   finishing run never closes it (each run gets a non-closing view), so other runs' in-flight
   `SHELL()` tasks are unaffected by unrelated runs completing.
+
+### Running SHELL on another host
+
+Unix workers connect to the coordinator's existing HTTP port and open no listening ports. Remote execution is disabled by default. In the coordinator's `conf/teebox.properties`, list the permitted host names and replace the placeholders with distinct, nonempty secrets.
+
+```properties
+propertee.teebox.shellHosts=node1,node2
+propertee.teebox.shellWorkerToken.node1=<unique-secret-for-node1>
+propertee.teebox.shellWorkerToken.node2=<unique-secret-for-node2>
+propertee.teebox.shellWorkerTimeoutMs=30s
+```
+
+TeeBox binds to loopback by default. Expose the worker API through an HTTPS reverse proxy (recommended) or bind TeeBox to an internal interface. Restrict network access and protect the client, publisher and admin APIs and the admin UI when exposing that port.
+
+Install the current bundle and Java 25 on each Unix worker, replacing any file-based worker. Keep the coordinator's `dataDir` and the worker's `java.io.tmpdir` on local disk. Workers can use independent UIDs and need no shared tasks directory. Commands that use shared data on NFS are still subject to NFS delays.
+
+Set `TEEBOX_SHELL_WORKER_TOKEN` in the service environment to the token for this host. Start the worker in the foreground as a non-root user. Pass the coordinator URL (the HTTPS URL for a proxy), the registered host name and optionally the maximum number of concurrent tasks (default 4).
+
+```sh
+bin/run-shell-worker.sh http://teebox.internal:18080 node1
+```
+
+```propertee
+SHELL("hostname", SHELL_HOST("node1"))
+SHELL(SHELL_HOST("node1", {"cwd":"/shared/work", "env":{"LABEL":"test"}, "timeout":5000}), "hostname")
+```
+
+Select the worker with `SHELL_HOST`. A plain options map ignores the `host` key. TeeBox reserves `env.TEEBOX_SHELL_HOST` and `env.TEEBOX_SHELL_CWD` for routing and removes them before launch. An explicit `cwd` must be an absolute path on the worker. The coordinator does not access the directory. Omitting it uses the worker's default working directory. The command inherits the worker's environment plus the explicit `env` entries. The existing command guard applies, and the worker verifies explicit command paths. Results and output rules work as for local tasks.
+
+The worker removes `TEEBOX_SHELL_WORKER_TOKEN` from the child environment to prevent accidental inheritance. Commands running under the worker's UID share its OS permissions. Run only trusted scripts and isolate workers for different trust domains.
+
+The worker long-polls `POST /api/worker/{host}/claim` for up to about two seconds per request. For a claimed task, it sends output chunks and the final result promptly to `POST /api/worker/{host}/update`. While the command produces no output, it sends a heartbeat every `min(1s, shellWorkerTimeoutMs / 4)`. The response tells it whether to cancel. Retried updates use the same task and output offset. The task API reports the target in `shellHost`, with `pid` and `pgid` both zero.
+
+TeeBox starts each queued task's inactivity timer at enqueue. Any valid claim request or accepted update from a worker registered under the same host name resets that timer. A healthy, busy host can therefore keep work queued longer than `shellWorkerTimeoutMs` (default 30 seconds). After claim, only accepted updates for that task reset its timer. If the timer expires, TeeBox marks the task `LOST`. To bound the entire run, including waits for a shell worker, set the optional run timeout.
+
+The `SHELL` command timeout is advisory. A disconnected worker attempts to stop its process, but a command may survive the outage or may already have completed. TeeBox never replays a command after a failure or restart and never falls back to local execution. Check the worker and the command's effects before resubmitting.
 
 ### Task Kill
 

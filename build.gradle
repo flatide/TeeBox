@@ -211,6 +211,10 @@ task teeBoxDist(type: Copy) {
     from('deploy/teebox/run-teebox.sh') {
         into 'bin'
     }
+    from('deploy/teebox/run-shell-worker.sh') {
+        into 'bin'
+        filePermissions { unix('rwxr-xr-x') }
+    }
     from('deploy/teebox/run-teebox.bat') {
         into 'bin'
     }
@@ -343,6 +347,12 @@ task teeBoxZipWithRuntime(type: Zip) {
     from("${buildDir}/teebox-dist-with-runtime")
     description = 'Build a deployable ProperTee TeeBox zip archive including a Linux x86_64 runtime'
     group = 'distribution'
+}
+
+configure([teeBoxZip, teeBoxZipWithRuntime]) {
+    filesMatching('bin/run-shell-worker.sh') {
+        permissions { unix('rwxr-xr-x') }
+    }
 }
 
 // Publish the standalone jars into ./dist so each can be downloaded on its own (the dist zip stays

@@ -45,7 +45,10 @@ propertee.teebox.maxRuns=64
 | `port` | `18080` | 리스닝 포트 |
 | `dataDir` | (필수) | 데이터 디렉터리 (`runs`, `tasks`, `script-registry`, `users`) |
 | `maxRuns` | `64` | 동시 실행 가능한 최대 run 수 |
-| `apiToken` | 없음 | 전체 API 공통 Bearer 토큰 (fallback) |
+| `shellHosts` | 비어 있음 | `SHELL_HOST`에서 사용할 수 있는 워커 이름 목록(쉼표로 구분) |
+| `shellWorkerToken.<host>` | 없음 | 등록된 호스트마다 필수인 Bearer 토큰. 값은 서로 달라야 하며 빈 값은 허용되지 않음 |
+| `shellWorkerTimeoutMs` | `30s` | 작업 대기 중에는 대상 호스트의 활동, 인수 후에는 해당 작업의 상태 보고를 기다리는 최대 시간 |
+| `apiToken` | 없음 | client, publisher, admin API의 기본 Bearer 토큰 |
 | `clientApiToken` | 없음 | `/api/client` 전용 토큰 |
 | `publisherApiToken` | 없음 | `/api/publisher` 전용 토큰 |
 | `adminApiToken` | 없음 | `/api/admin` 전용 토큰 |
@@ -110,8 +113,8 @@ TeeBox 동작에 영향을 주는 JVM 설정 두 가지:
 `/admin` HTML UI 는 **API Bearer 토큰과 독립된** 쿠키/세션 로그인을 갖습니다:
 
 - **명단이 없으면 완전 개방.** 사용자 명단이 없고(시드할 `adminUser` 도 없으면) 관리 UI 는
-  로그인 없이 열립니다 — 폐쇄망 기본값입니다. 토큰이 없는 API 네임스페이스도 마찬가지로
-  무인증입니다. 신뢰 네트워크 밖에 노출하기 전에 이 기본 자세를 점검하세요.
+  로그인 없이 열립니다 — 폐쇄망 기본값입니다. client, publisher, admin API도 유효한 토큰이
+  설정되지 않으면 인증 없이 접근할 수 있습니다. 신뢰 네트워크 밖에 공개하기 전에 접근 범위를 점검하세요.
 - **명단** — `dataDir/users/users.json`, `{"username": ..., "role": "admin"|"monitor"|"user"}` JSON 배열.
   관리 UI(아래)에서 관리하거나 파일을 직접 편집합니다. 로그인 시마다 새로 읽으므로 수동 편집도
   재시작 없이 반영됩니다. `adminUser`(+선택 `adminPassword`)를 설정하면 명단이 비어 있을 때
@@ -168,13 +171,14 @@ TeeBox 동작에 영향을 주는 JVM 설정 두 가지:
 
 ## 2. API 구조
 
-3개의 독립된 API 네임스페이스, 각각 별도 Bearer 토큰 인증:
+HTTP API에는 네 개의 네임스페이스가 있습니다. 워커 요청은 호스트별 전용 Bearer 토큰으로 인증합니다.
 
 | 네임스페이스 | 경로 | 용도 |
 |-------------|------|------|
 | Client | `/api/client` | Run 제출 및 결과 조회 |
 | Publisher | `/api/publisher` | 스크립트 등록 및 버전 관리 |
 | Admin | `/api/admin` | 시스템 조회, run/task 상세, kill |
+| Worker | `/api/worker/{host}` | 셸 작업 인수, 상태 및 결과 보고, 취소 요청 수신 |
 
 Admin HTML UI: `/admin`
 
@@ -578,7 +582,7 @@ id로 제출)이 깨지고 실행 중 run과 경합하기 때문입니다. 이�
 
 ### Task 실행 구조
 
-TeeBox는 ProperTee 스크립트의 `SHELL()` 호출마다 외부 프로세스(task)를 생성합니다.
+`SHELL()`은 기본적으로 TeeBox 호스트에서 실행됩니다. Unix에서 로컬 명령의 프로세스 구조는 다음과 같습니다.
 
 ```
 TeeBox (Java)
@@ -599,6 +603,42 @@ TeeBox (Java)
 - task 엔진 하나를 **모든 동시 run이 공유**하며 수명은 서버가 소유합니다: run이 끝나도 엔진을
   닫지 않으므로(run마다 non-closing view 제공), 무관한 run의 종료가 다른 run의 진행 중
   `SHELL()` task에 영향을 주지 않습니다.
+
+### 다른 호스트에서 SHELL 실행
+
+Unix 워커가 코디네이터의 기존 HTTP 포트에 접속합니다. 워커 호스트에 수신 포트를 열 필요는 없습니다. 원격 실행은 기본적으로 꺼져 있습니다. 코디네이터의 `conf/teebox.properties`에 허용할 워커 이름을 등록하고 호스트마다 서로 다른 비어 있지 않은 토큰을 설정하세요.
+
+```properties
+propertee.teebox.shellHosts=node1,node2
+propertee.teebox.shellWorkerToken.node1=<unique-secret-for-node1>
+propertee.teebox.shellWorkerToken.node2=<unique-secret-for-node2>
+propertee.teebox.shellWorkerTimeoutMs=30s
+```
+
+TeeBox는 기본적으로 루프백에서만 연결을 받습니다. HTTPS 리버스 프록시로 워커 API를 제공하는 구성을 권장합니다. 내부망 인터페이스에 직접 바인딩할 수도 있습니다. 포트를 개방할 때는 접근 가능한 네트워크를 제한하고 관리 UI와 client, publisher, admin API에도 인증을 설정하세요.
+
+각 Unix 워커에 현재 TeeBox 번들과 Java 25를 설치하세요. 기존 파일 기반 워커는 교체해야 합니다. 코디네이터의 `dataDir`와 워커의 `java.io.tmpdir`는 각각 로컬 디스크에 둡니다. UID가 서로 달라도 되고 tasks 디렉터리를 공유할 필요가 없습니다. 명령 자체가 NFS의 파일을 사용하면 해당 명령은 여전히 NFS 지연의 영향을 받습니다.
+
+워커 서비스의 환경 변수 `TEEBOX_SHELL_WORKER_TOKEN`에 해당 호스트의 토큰을 지정하고 일반 사용자로 워커를 포그라운드에서 실행하세요. 첫 번째 인수는 코디네이터 URL(프록시 사용 시 HTTPS 주소), 두 번째는 등록한 호스트 이름입니다. 세 번째 인수로 최대 동시 실행 수를 지정할 수 있습니다(기본 4).
+
+```sh
+bin/run-shell-worker.sh http://teebox.internal:18080 node1
+```
+
+```propertee
+SHELL("hostname", SHELL_HOST("node1"))
+SHELL(SHELL_HOST("node1", {"cwd":"/shared/work", "env":{"LABEL":"test"}, "timeout":5000}), "hostname")
+```
+
+워커는 `SHELL_HOST`로 지정합니다. 일반 옵션 맵의 `host` 키는 무시됩니다. TeeBox는 `env.TEEBOX_SHELL_HOST`와 `env.TEEBOX_SHELL_CWD`를 내부 전달용으로 예약하고 실행 전에 제거합니다. `cwd`는 워커에 있는 절대 경로를 지정합니다. TeeBox 서버에서는 이 경로를 조회하지 않습니다. 생략하면 워커의 기본 작업 디렉터리를 사용합니다. 명령은 워커의 환경을 상속하고 명시한 `env` 값을 적용합니다. 기존 명령 검사 규칙이 적용되며, 명령에 경로를 명시하면 워커에서 실행 파일의 존재 여부를 확인합니다. 반환값과 출력 규칙은 로컬 실행과 같습니다.
+
+워커는 토큰이 의도치 않게 상속되지 않도록 자식 프로세스의 환경에서 `TEEBOX_SHELL_WORKER_TOKEN`을 제거합니다. 명령은 워커와 같은 UID로 실행되어 운영체제 권한을 공유합니다. 신뢰하는 스크립트만 실행하고 신뢰 범위가 다른 워커는 격리하세요.
+
+워커는 `POST /api/worker/{host}/claim`으로 작업을 요청하며 한 요청에서 최대 약 2초 동안 기다립니다. 인수한 작업에서 새 출력이나 최종 결과가 나오면 `POST /api/worker/{host}/update`로 바로 보냅니다. 출력이 없는 동안에는 `min(1초, shellWorkerTimeoutMs / 4)` 간격으로 생존 신호를 보냅니다. 응답에서 취소 여부를 확인하며, 재전송 시 같은 작업 ID와 출력 오프셋을 사용합니다. Task API에서 워커 이름은 `shellHost`로 표시되며 `pid`와 `pgid`는 모두 0입니다.
+
+대기 중인 작업의 타이머는 대기열에 들어간 시점부터 시작합니다. 같은 호스트 이름으로 등록된 워커 중 하나라도 유효한 작업 인수 요청을 보내거나 상태 보고가 승인되면 타이머가 갱신됩니다. 따라서 정상 동작 중인 워커가 모두 바쁘면 작업은 `shellWorkerTimeoutMs`(기본 30초)보다 오래 기다릴 수 있습니다. 인수된 뒤에는 해당 작업의 상태 보고가 승인될 때만 타이머가 갱신됩니다. 만료되면 TeeBox는 작업을 `LOST`로 기록합니다. 워커 대기를 포함해 run 전체의 실행 시간을 제한하려면 run 타임아웃을 설정하세요.
+
+`SHELL`의 명령 타임아웃은 종료 시점을 보장하지 않습니다. 연결이 끊기면 워커가 프로세스 종료를 시도하지만, 명령이 계속 실행 중이거나 이미 끝났을 수 있습니다. TeeBox는 장애나 재시작 후 명령을 자동 재실행하지 않으며 로컬 호스트에서 대신 실행하지도 않습니다. 재요청 전에 워커에서 명령의 실행 여부와 처리 결과를 확인하세요.
 
 ### Task Kill
 

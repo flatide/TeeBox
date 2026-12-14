@@ -121,11 +121,18 @@ public class TeeBoxServer {
     }
 
     public void stop() {
-        server.stop(5);
+        // With remote SHELLs, workers need the HTTP listener through the run manager's drain.
+        // The managers reject new runs/sessions once shutdown begins.
+        boolean workers = !config.shellHosts.isEmpty();
+        if (!workers) server.stop(5);
         // Debug sessions first: their unwinding runs still use the task engine and registries
         // that RunManager.shutdown() tears down.
-        debugSessionManager.shutdown();
-        runManager.shutdown();
+        try {
+            debugSessionManager.shutdown();
+            runManager.shutdown();
+        } finally {
+            if (workers) server.stop(5);
+        }
         httpExecutor.shutdown();
         try {
             if (!httpExecutor.awaitTermination(5, java.util.concurrent.TimeUnit.SECONDS)) {
@@ -156,6 +163,10 @@ public class TeeBoxServer {
         // (client + publisher + admin API). The /admin operator HTML UI, /health (load-balancer
         // probes), and "/" (favicon/static) are left unlogged to avoid flooding the log.
         server.createContext("/api", accessLogged(new ApiHandler()));
+        if (!config.shellHosts.isEmpty()) {
+            // Long polls and frequent output updates have their own authentication and no access-log traffic.
+            server.createContext("/api/worker/", new ShellWorkerApi(runManager.shellDispatch(), config.shellWorkerTokens));
+        }
         server.createContext("/admin", new AdminHandler());
         server.createContext("/health", new HealthHandler());
         server.createContext("/", new RootHandler());

@@ -98,6 +98,10 @@ public class RunManager {
 
     private record PendingRun(RunInfo run, File scriptFile, int maxPerScript) {}
 
+    ShellDispatch shellDispatch() {
+        return managedTaskEngine.shellDispatch();
+    }
+
     public RunManager(File dataDir, int maxConcurrentRuns) {
         this(dataDir, maxConcurrentRuns, null);
     }
@@ -130,7 +134,7 @@ public class RunManager {
         // server had stopped on as soon as it has loaded them.
         this.scriptRegistry = new ScriptRegistry(this.dataDir);
         this.managedTaskEngine = new ManagedTaskEngine(this.dataDir.getAbsolutePath(), createHostInstanceId(),
-                taskRetentionMs, taskArchiveRetentionMs);
+                taskRetentionMs, taskArchiveRetentionMs, null, settings.shellHosts, settings.shellWorkerTimeoutMs);
         boolean webhooks = teeBoxConfig != null && teeBoxConfig.webhookEnabled;
         WebhookStore webhookStore = webhooks ? new WebhookStore(this.dataDir) : null;
         this.runRegistry = new RunRegistry(this.dataDir, maxLogLines, ARCHIVED_STDOUT_LINES, ARCHIVED_STDERR_LINES, runRetentionMs, runArchiveRetentionMs);
@@ -1910,6 +1914,7 @@ public class RunManager {
         info.exitCode = task.exitCode;
         info.cwd = task.cwd;
         info.hostInstanceId = task.hostInstanceId;
+        if (task instanceof RemoteShell remote) info.shellHost = remote.shellHost;
         info.healthHints = obs != null ? obs.healthHints : new ArrayList<String>();
         // Populate lifecycle fields
         TaskLifecycle lc = managedTaskEngine.getLifecycle(task.taskId);

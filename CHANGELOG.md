@@ -2,6 +2,31 @@
 
 All notable changes to TeeBox are documented here.
 
+## Unreleased
+
+`SHELL` can run a command on another Unix host. Workers connect out to TeeBox; nothing listens on
+the worker host, and remote execution is off until hosts are configured.
+
+- **`SHELL_HOST(host, [options])`** builds the options for `SHELL`:
+  `SHELL("hostname", SHELL_HOST("node1"))`, or with `{"cwd": "/abs/path", "env": {...}, "timeout": ms}`.
+  The host must be listed in `propertee.teebox.shellHosts`; any other is refused. `cwd` must be
+  absolute and only the worker touches it. TeeBox reserves `env.TEEBOX_SHELL_HOST` and
+  `env.TEEBOX_SHELL_CWD` for routing and removes them before launch.
+- **Workers:** `bin/run-shell-worker.sh <TeeBox-URL> <host> [parallelism]` (default 4; Unix,
+  non-root). A worker long-polls `POST /api/worker/{host}/claim` on TeeBox's existing HTTP port
+  and reports heartbeats, output and the exit code to `/api/worker/{host}/update`, whose reply tells
+  it to cancel. Each host has its own required, distinct token
+  (`propertee.teebox.shellWorkerToken.<host>`), given to the worker as `TEEBOX_SHELL_WORKER_TOKEN`;
+  the client, publisher and admin tokens do not open these routes. The command guard runs on
+  TeeBox and again on the worker, which also checks explicit command paths.
+- **A lost worker:** a queued `SHELL` is `LOST` (`WORKER_TIMEOUT`) once its host has been silent for
+  `propertee.teebox.shellWorkerTimeoutMs` (default 30s) — a busy worker keeps its host's queue
+  alive — and a claimed one once its own updates stop for that long. A disconnected worker stops
+  its process. A command is never replayed or run locally instead; after a TeeBox restart a running
+  worker has one timeout to reconnect.
+- **Tasks:** remote task ids start with `r-`; the task API and admin pages show `shellHost` in place
+  of the PID. Killing the task or cancelling its run reaches the worker.
+
 ## 1.51.2
 
 - When TeeBox has no record of the ID in `X-TeeBox-Previous-Run-Id`, it accepts the submission

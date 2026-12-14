@@ -1446,7 +1446,11 @@ public class AdminPageRenderer {
         sb.append("<div class='detail-item'><div class='detail-label'>Archived</div><div class='detail-value'>").append(info.archived ? statusBadge("YES") : statusBadge("NO")).append("</div></div>");
         sb.append("<div class='detail-item'><div class='detail-label'>Run ID</div><div class='detail-value mono'>").append(escape(info.runId)).append("</div></div>");
         sb.append("<div class='detail-item'><div class='detail-label'>Thread</div><div class='detail-value'>").append(escape(info.threadName)).append(" <span class='dim'>#").append(escape(info.threadId)).append("</span></div></div>");
-        sb.append("<div class='detail-item'><div class='detail-label'>PID</div><div class='detail-value mono'>").append(info.pid).append("</div></div>");
+        if (info instanceof TeeBoxTaskInfo tb && tb.shellHost != null) {
+            sb.append("<div class='detail-item'><div class='detail-label'>Shell host</div><div class='detail-value mono'>").append(escape(tb.shellHost)).append("</div></div>");
+        } else {
+            sb.append("<div class='detail-item'><div class='detail-label'>PID</div><div class='detail-value mono'>").append(info.pid).append("</div></div>");
+        }
         sb.append("<div class='detail-item'><div class='detail-label'>Alive</div><div class='detail-value'>").append(info.alive ? statusBadge("RUNNING") : statusBadge("DONE")).append("</div></div>");
         sb.append("<div class='detail-item'><div class='detail-label'>Timeout Exceeded</div><div class='detail-value'>").append(info.timeoutExceeded ? statusBadge("YES") : statusBadge("NO")).append("</div></div>");
         sb.append("<div class='detail-item'><div class='detail-label'>Last Output Age</div><div class='detail-value'>").append(formatNullableElapsed(info.lastOutputAgeMs)).append("</div></div>");
@@ -2317,7 +2321,7 @@ public class AdminPageRenderer {
         }
         StringBuilder sb = new StringBuilder();
         sb.append("<div class='table-wrap'><table><thead><tr>");
-        sb.append("<th>Task ID</th><th>Thread</th><th>Status</th><th>PID</th><th>Alive</th><th>Elapsed</th>");
+        sb.append("<th>Task ID</th><th>Thread</th><th>Status</th><th>PID / Host</th><th>Alive</th><th>Elapsed</th>");
         if (includeKill) {
             sb.append("<th></th>");
         }
@@ -2335,7 +2339,8 @@ public class AdminPageRenderer {
                 sb.append(" <span class='badge badge-timeout'>OVERDUE</span>");
             }
             sb.append("</td>");
-            sb.append("<td class='mono center'>").append(task.pid).append("</td>");
+            sb.append("<td class='mono center'>").append(task instanceof TeeBoxTaskInfo tb && tb.shellHost != null
+                    ? escape(tb.shellHost) : String.valueOf(task.pid)).append("</td>");
             sb.append("<td class='center'>").append(task.alive ? statusBadge("RUNNING") : "<span class='dim'>no</span>").append("</td>");
             sb.append("<td class='dim'>").append(formatElapsed(task.elapsedMs)).append("</td>");
             if (includeKill) {

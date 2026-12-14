@@ -7,7 +7,7 @@ TeeBox is the ProperTee execution service module. It exposes an HTTP admin UI an
 - `/api/client/*` for run submission and result polling
 - `/api/publisher/*` for script registration and activation
 - `/api/admin/*` for run/task inspection and control
-- namespaced `client`, `publisher`, and `admin` JSON APIs
+- `/api/worker/{host}/*` for authenticated Unix shell workers
 - `/admin` HTML UI for operators
 - interactive debug re-runs of finished runs (the shared syntax-highlighted source editor with
   entry-point pause, separate red source-error marker, clickable gutter breakpoints, stepping, and
@@ -29,6 +29,8 @@ TeeBox is the ProperTee execution service module. It exposes an HTTP admin UI an
 - admin-UI roles: `admin` (full access), `user` (owned scripts/UI Runs, including debugging), and
   read-only `monitor` (ordinary script/Run/Task visibility with Debug fully hidden)
 - external task tracking through `ManagedTaskEngine`
+- run individual commands on an HTTP worker with `SHELL("hostname", SHELL_HOST("node1"))`.
+  [Worker setup](docs/OPERATIONS-GUIDE.md#running-shell-on-another-host)
 - persisted per-run/per-task records with in-memory indexes, archive, and purge support
 - ProperTee `import`: module ids map directly to registered `scriptId`s; active or exact numeric
   versions are pinned with their SHA-256 in each run's `imports` metadata
@@ -70,10 +72,13 @@ For local development, TeeBox resolves `propertee-core` from the sibling composi
 - `admin`
   - inspect tasks, runs, and threads
   - kill tasks and run-owned tasks
+- `worker`
+  - Unix workers claim tasks and report output, heartbeats and results over TeeBox's existing HTTP port
 
 The practical boundary is:
 - upstream application servers use `client` and `publisher`
 - TeeBox operators use `admin`
+- shell workers authenticate to `worker` using their host-specific tokens
 
 ## Mock Upstream Harness
 
@@ -129,6 +134,9 @@ Primary settings use the `propertee.teebox.*` prefix:
 - `propertee.teebox.port`
 - `propertee.teebox.dataDir`
 - `propertee.teebox.maxRuns`
+- `propertee.teebox.shellHosts` (comma-separated worker names, empty by default)
+- `propertee.teebox.shellWorkerToken.<host>` (a distinct, nonempty token for each listed host)
+- `propertee.teebox.shellWorkerTimeoutMs` (default 30s of inactivity on the target host while queued, or on the individual task after claim)
 - `propertee.teebox.apiToken`
 - `propertee.teebox.clientApiToken`
 - `propertee.teebox.publisherApiToken`
@@ -153,7 +161,7 @@ measured from completion, so `14d` / `60d` means archive at 14 days and purge at
 
 Token behavior:
 
-- `apiToken`: default fallback for all API namespaces
+- `apiToken` provides the fallback for the `client`, `publisher`, and `admin` namespaces
 - `clientApiToken`: overrides `client` routes
 - `publisherApiToken`: overrides `publisher` routes
 - `adminApiToken`: overrides `admin` routes

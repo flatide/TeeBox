@@ -57,6 +57,9 @@ public class ManagedTaskEngine implements TaskRunner {
     private final File tasksDir;
     private final DataDirectory tasksDirectory;
     private final String hostInstanceId;
+    private final Set<String> shellHosts;
+    private final long shellWorkerTimeoutMs;
+    private final ShellDispatch shellDispatch;
 
     public File getTaskDir(String taskId) {
         return new File(tasksDir, "task-" + taskId);
@@ -96,6 +99,14 @@ public class ManagedTaskEngine implements TaskRunner {
     /** As above, over the runner that is given (null: this platform's) — for a test over another platform's runner. */
     ManagedTaskEngine(String baseDir, String hostInstanceId, long retentionMs, long archiveRetentionMs,
                       TaskRunner givenRunner) {
+        this(baseDir, hostInstanceId, retentionMs, archiveRetentionMs, givenRunner, Set.of(), 30_000L);
+    }
+
+    ManagedTaskEngine(String baseDir, String hostInstanceId, long retentionMs, long archiveRetentionMs,
+                      TaskRunner givenRunner, Set<String> shellHosts, long shellWorkerTimeoutMs) {
+        this.shellHosts = Set.copyOf(shellHosts);
+        this.shellDispatch = new ShellDispatch(this.shellHosts, shellWorkerTimeoutMs, System::nanoTime);
+        this.shellWorkerTimeoutMs = shellWorkerTimeoutMs;
         this.retentionMs = retentionMs;
         this.archiveRetentionMs = archiveRetentionMs;
         this.taskBaseDir = new File(baseDir);
@@ -120,6 +131,10 @@ public class ManagedTaskEngine implements TaskRunner {
             return new SimulatedTaskRunner(baseDir);
         }
         return new UnixTaskRunner(baseDir);
+    }
+
+    ShellDispatch shellDispatch() {
+        return shellDispatch;
     }
 
     // ---- Per-task locking ----
@@ -217,16 +232,32 @@ public class ManagedTaskEngine implements TaskRunner {
 
     @Override
     public Task execute(TaskRequest request) {
+        String host = null;
+        if (request.env != null && request.env.containsKey(RemoteShell.HOST_ENV)) {
+            host = RemoteShell.requireHost(request.env.get(RemoteShell.HOST_ENV));
+            if (!shellHosts.contains(host)) {
+                throw new IllegalArgumentException("SHELL host is not configured: " + host);
+            }
+            if (request.env.containsKey(RemoteShell.CWD_ENV)) {
+                request.env = new java.util.LinkedHashMap<>(request.env);
+                request.cwd = request.env.remove(RemoteShell.CWD_ENV);
+                if (request.cwd == null || !new File(request.cwd).isAbsolute()) {
+                    throw new IllegalArgumentException("SHELL_HOST() cwd must be an absolute path");
+                }
+            }
+        }
+        String target = host == null ? "" : " shellHost=" + host;
         try {
             validateEnv(request.env, request.command);
-            commandGuard.validate(request.command, request.cwd);
+            commandGuard.validate(request.command, request.cwd, host == null);
         } catch (CommandGuardException e) {
-            TeeBoxLog.warn("AUDIT", "BLOCKED runId=" + request.runId
+            TeeBoxLog.warn("AUDIT", "BLOCKED runId=" + request.runId + target
                     + " command=" + request.command + " reason=" + e.getMatchedPattern());
             throw e;
         }
-        TeeBoxLog.info("AUDIT", "ALLOWED runId=" + request.runId
+        TeeBoxLog.info("AUDIT", "ALLOWED runId=" + request.runId + target
                 + " command=" + request.command);
+        if (host != null) return dispatchRemote(host, request);
         Task task = runner.execute(request);
         task.hostInstanceId = hostInstanceId;
         // Record pidStartTime via ProcessHandle for future init() identity verification
@@ -250,7 +281,20 @@ public class ManagedTaskEngine implements TaskRunner {
         return task;
     }
 
-    private static void validateEnv(Map<String, String> env, String command) {
+    private Task dispatchRemote(String host, TaskRequest request) {
+        RemoteShell task = RemoteShell.prepare(tasksDir, host, shellWorkerTimeoutMs, request);
+        task.hostInstanceId = hostInstanceId;
+        return withTaskLock(task.taskId, () -> {
+            TaskLifecycle lc = TaskLifecycle.createActive();
+            lifecycles.put(task.taskId, lc);
+            // Persist identity before making the request visible, including to a very fast worker.
+            saveMeta(task);
+            shellDispatch.enqueue(task, request);
+            return task;
+        });
+    }
+
+    static void validateEnv(Map<String, String> env, String command) {
         if (env == null || env.isEmpty()) {
             return;
         }
@@ -278,6 +322,7 @@ public class ManagedTaskEngine implements TaskRunner {
         if (taskId == null) return null;
         File taskDir = new File(tasksDir, "task-" + taskId);
         if (!taskDir.exists()) return null;
+        if (taskId.startsWith("r-")) return pollDiskTask(taskId);
         return loadTask(taskDir);
     }
 
@@ -296,23 +341,15 @@ public class ManagedTaskEngine implements TaskRunner {
             return task;
         }
 
-        // Fallback: disk-loaded task (restored by init() after restart)
+        // Worker tasks and tasks recovered after a restart use the coordinator's local record.
         long start = System.currentTimeMillis();
         long pollMs = 50L;
         while (true) {
             if (Thread.currentThread().isInterrupted()) {
                 throw new InterruptedException("Interrupted while waiting for task");
             }
-            Task task = getTaskFromDisk(taskId);
-            if (task == null) {
-                return null;
-            }
-            withTaskLockVoid(taskId, () -> {
-                refreshDiskTask(task);
-                if (!task.alive) {
-                    saveMeta(task);
-                }
-            });
+            Task task = pollDiskTask(taskId);
+            if (task == null) return null;
             if (!task.alive) {
                 return task;
             }
@@ -394,7 +431,17 @@ public class ManagedTaskEngine implements TaskRunner {
                 return false;
             }
 
-            if (task.pid > 0) {
+            if (task instanceof RemoteShell remote) {
+                refreshDiskTask(task);
+                if (!task.alive) {
+                    saveMeta(task);
+                    return task.status == TaskStatus.KILLED;
+                }
+                remote.cancelRequested = true;
+                saveMeta(remote);
+                if (!shellDispatch.cancel(taskId)) return false;
+                shellDispatch.forget(taskId);
+            } else if (task.pid > 0) {
                 terminateRestoredTask(task);
             }
 
@@ -557,7 +604,7 @@ public class ManagedTaskEngine implements TaskRunner {
             ensureLifecycleSynced(inMemory);
             return inMemory.exitCode;
         }
-        Task task = getTaskFromDisk(taskId);
+        Task task = getTask(taskId);
         if (task == null) return null;
         return task.exitCode;
     }
@@ -603,6 +650,7 @@ public class ManagedTaskEngine implements TaskRunner {
         map.put("exitCode", task.exitCode);
         map.put("cwd", task.cwd);
         map.put("hostInstanceId", task.hostInstanceId);
+        if (task instanceof RemoteShell remote) map.put("shellHost", remote.shellHost);
         return map;
     }
 
@@ -654,7 +702,10 @@ public class ManagedTaskEngine implements TaskRunner {
                     lifecycles.put(task.taskId, lc);
                 }
 
-                if (task.pid > 0) {
+                if (task instanceof RemoteShell remote) {
+                    shellDispatch.restore(remote);
+                    refreshDiskTask(task);
+                } else if (task.pid > 0) {
                     java.util.Optional<ProcessHandle> handleOpt = ProcessHandle.of(task.pid);
                     if (handleOpt.isPresent() && handleOpt.get().isAlive()) {
                         // Process is alive — verify identity via pidStartTime
@@ -701,12 +752,8 @@ public class ManagedTaskEngine implements TaskRunner {
         // tasks are materialized, and their fresh state is re-checked before acting.
         for (TaskIndexEntry entry : snapshotIndexEntries()) {
             if (isTransientStatus(statusFromString(entry.status))) {
-                // A transient task this runner does not own is a restart-restored task, and nothing
-                // else notices its process exiting anymore (the runs tables stopped materializing
-                // tasks — taskStatusesByRun serves them from entries): without this refresh it
-                // would show "running" forever and never age into archive/purge. Tasks the runner
-                // owns are skipped (they finalize via waitForCompletion/getTask), so the disk cost
-                // is bounded by the number of restored still-active tasks.
+                // Refresh restored and remote tasks even if nobody is waiting on them anymore.
+                // The runs tables read the index alone. Local tasks finalize in their own runner.
                 if (runner.getTask(entry.taskId) == null) {
                     refreshRestoredTask(entry.taskId);
                 }
@@ -745,18 +792,20 @@ public class ManagedTaskEngine implements TaskRunner {
      * task whose directory vanished is dropped.
      */
     private void refreshRestoredTask(String taskId) {
-        Task task = getTaskFromDisk(taskId);
-        if (task == null) {
-            removeTaskIndex(taskId);
-            return;
-        }
-        withTaskLockVoid(taskId, () -> {
+        if (pollDiskTask(taskId) == null) removeTaskIndex(taskId);
+    }
+
+    private Task pollDiskTask(String taskId) {
+        return withTaskLock(taskId, () -> {
+            Task task = getTaskFromDisk(taskId);
+            if (task == null) return null;
             String before = deriveLegacyStatusForTask(task);
             refreshDiskTask(task);
             String after = deriveLegacyStatusForTask(task);
             if (!equalsValue(before, after)) {
                 saveMeta(task);
             }
+            return task;
         });
     }
 
@@ -1243,7 +1292,9 @@ public class ManagedTaskEngine implements TaskRunner {
         try {
             fis = new FileInputStream(metaFile.exists() ? metaFile : archiveFile);
             String json = readStream(fis);
-            Task task = gson.fromJson(json, Task.class);
+            JsonObject obj = gson.fromJson(json, JsonObject.class);
+            if (obj == null) return null;
+            Task task = obj.has("shellHost") ? gson.fromJson(obj, RemoteShell.class) : gson.fromJson(obj, Task.class);
             if (task == null) return null;
             task.bindFiles(taskDir);
             if (!metaFile.exists() && archiveFile.exists()) {
@@ -1255,10 +1306,9 @@ public class ManagedTaskEngine implements TaskRunner {
             // re-leak after archiveTask() removes them.
             if (!task.archived) {
                 try {
-                    JsonObject obj = gson.fromJson(json, JsonObject.class);
                     TaskLifecycle lc = TaskLifecycle.readFromJson(obj);
                     if (lc != null) {
-                        lifecycles.put(task.taskId, lc);
+                        lifecycles.putIfAbsent(task.taskId, lc);
                     } else if (!lifecycles.containsKey(task.taskId)) {
                         lc = TaskLifecycle.normalizeFromRunner(task);
                         // markPersisted only when the rebuilt lifecycle is actually terminal — never infer
@@ -1383,6 +1433,28 @@ public class ManagedTaskEngine implements TaskRunner {
             return;
         }
         refreshOutputTimestamps(task);
+
+        if (task instanceof RemoteShell) {
+            if (shellDispatch.isActive(task.taskId)) {
+                task.alive = true;
+                return;
+            }
+            shellDispatch.forget(task.taskId);
+            Integer outcome = readExitCode(task);
+            if (outcome == null) {
+                lc.tryTransitionToLost(TaskLossReason.WORKER_TIMEOUT);
+            } else if (outcome == RemoteShell.LOST) {
+                lc.tryTransitionToLost(TaskLossReason.PROCESS_MISSING);
+            } else {
+                task.exitCode = outcome;
+                if (outcome == RemoteShell.KILLED) lc.tryTransitionToKilled();
+                else if (outcome == 0) lc.tryTransitionToCompleted();
+                else lc.tryTransitionToFailed();
+            }
+            task.endTime = System.currentTimeMillis();
+            syncStatusFromLifecycle(task);
+            return;
+        }
 
         if (task.pid > 0) {
             java.util.Optional<ProcessHandle> handleOpt = ProcessHandle.of(task.pid);
@@ -1555,11 +1627,12 @@ public class ManagedTaskEngine implements TaskRunner {
             observation.healthHints.add("TIMEOUT_EXCEEDED");
         }
         if (lc != null && lc.getTerminalState() == TaskTerminalState.LOST) {
-            observation.healthHints.add("PROCESS_NOT_FOUND");
+            observation.healthHints.add(task instanceof RemoteShell && lc.getLossReason() != null
+                    ? lc.getLossReason().name() : "PROCESS_NOT_FOUND");
         } else if (lc == null && task.status == TaskStatus.LOST) {
             observation.healthHints.add("PROCESS_NOT_FOUND");
         }
-        if (task.alive && task.pidStartTime <= 0) {
+        if (task.alive && task.pidStartTime <= 0 && !(task instanceof RemoteShell)) {
             observation.healthHints.add("IDENTITY_UNVERIFIED");
         }
         if (!task.archived) {

@@ -4,7 +4,10 @@ import java.io.File;
 import java.io.FileInputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.util.HashMap;
+import java.util.Map;
 import java.util.Properties;
+import java.util.Set;
 
 public class TeeBoxConfig {
     static final long DEFAULT_RETENTION_MS = 24L * 60L * 60L * 1000L;
@@ -22,6 +25,10 @@ public class TeeBoxConfig {
     public String adminPassword;
     /** Allowed roots for STREAM_FILE results (File.pathSeparator list). Empty ⇒ default to [dataDir]. */
     public String streamRoots;
+    /** Explicit selection only. Each worker has a dedicated credential for its own queue. */
+    public Set<String> shellHosts = Set.of();
+    public Map<String, String> shellWorkerTokens = Map.of();
+    public long shellWorkerTimeoutMs = 30_000L;
     /** Enable the run-terminal webhook delivery subsystem (opt-in). */
     public boolean webhookEnabled = false;
     /** Comma-separated host[:port] allowlist for webhook callback URLs (required when enabled). */
@@ -112,6 +119,18 @@ public class TeeBoxConfig {
         if (streamRoots != null && streamRoots.trim().length() > 0) {
             config.streamRoots = streamRoots.trim();
         }
+        config.shellHosts = RemoteShell.parseHosts(getSetting("shellHosts", fileProps));
+        Map<String, String> tokens = new HashMap<>();
+        for (String host : config.shellHosts) {
+            String token = getSetting("shellWorkerToken." + host, fileProps);
+            if (token == null || token.isBlank() || tokens.containsValue(token.trim())) {
+                throw new IllegalArgumentException("A distinct propertee.teebox.shellWorkerToken." + host + " is required");
+            }
+            tokens.put(host, token.trim());
+        }
+        config.shellWorkerTokens = Map.copyOf(tokens);
+        config.shellWorkerTimeoutMs = positiveDurationSetting("propertee.teebox.shellWorkerTimeoutMs",
+                fileProps, config.shellWorkerTimeoutMs);
         String webhookEnabled = getSetting("webhookEnabled", fileProps);
         if (webhookEnabled != null) {
             config.webhookEnabled = Boolean.parseBoolean(webhookEnabled.trim());

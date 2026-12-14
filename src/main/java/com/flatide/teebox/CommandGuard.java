@@ -58,6 +58,11 @@ public class CommandGuard {
      * privilege-escalation commands, and missing path executables.
      */
     public void validate(String command, String cwd) {
+        validate(command, cwd, true);
+    }
+
+    // Remote executables can be local to the worker. Only that host checks their existence.
+    void validate(String command, String cwd, boolean checkPaths) {
         if (command == null) {
             return;
         }
@@ -74,7 +79,7 @@ public class CommandGuard {
         // 1. Inspect each command segment, allowing shell syntax but blocking
         // catastrophic operations.
         for (List<String> tokens : splitCommands(command)) {
-            validateTokens(tokens, cwd, command);
+            validateTokens(tokens, cwd, command, checkPaths);
         }
     }
 
@@ -90,7 +95,7 @@ public class CommandGuard {
         }
     }
 
-    private void validateTokens(List<String> tokens, String cwd, String originalCommand) {
+    private void validateTokens(List<String> tokens, String cwd, String originalCommand, boolean checkPaths) {
         if (tokens.isEmpty()) {
             return;
         }
@@ -115,7 +120,7 @@ public class CommandGuard {
             throw new CommandGuardException(originalCommand, "dangerous-dd-target");
         }
 
-        if (executable.indexOf('/') >= 0) {
+        if (checkPaths && executable.indexOf('/') >= 0) {
             File executableFile = resolveScriptFile(executable, cwd);
             if (!executableFile.isFile()) {
                 throw new CommandGuardException(originalCommand, "file-not-found:" + executableFile.getPath());
@@ -125,7 +130,7 @@ public class CommandGuard {
         if (SHELL_WRAPPERS.contains(commandName)) {
             String payload = extractShellPayload(tokens, executableIndex + 1);
             if (payload != null && payload.length() > 0) {
-                validate(payload, cwd);
+                validate(payload, cwd, checkPaths);
             }
         }
     }
