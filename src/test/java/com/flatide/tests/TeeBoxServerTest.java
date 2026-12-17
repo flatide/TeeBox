@@ -1717,6 +1717,7 @@ public class TeeBoxServerTest {
                 "  \"notEucKr\": READ_FILE(f, \"EUC-KR\").value,\n" +
                 "  \"notInEncoding\": WRITE_FILE(f, \"a😀\", \"EUC-KR\").value,\n" +
                 "  \"unsupported\": READ_LINES(f, \"UTF-16\").value,\n" +
+                "  \"notInTheList\": [READ_FILE(f, \"Shift_JIS\").value, READ_FILE(f, \"euckr\").value],\n" +
                 "  \"latin1\": LEN(UNWRAP(READ_FILE(f, \"ISO-8859-1\")))\n" +
                 "}\n",
                 "file encodings test",
@@ -1742,6 +1743,10 @@ public class TeeBoxServerTest {
             Assert.assertEquals("WRITE_FILE() cannot write '" + legacy + "': '😀' (U+1F600) is not in EUC-KR",
                     resultData.get("notInEncoding"));
             Assert.assertEquals("READ_LINES() unsupported encoding 'UTF-16'", resultData.get("unsupported"));
+            // Spec v0.44.0 (engine 0.59.0): the list is closed — a charset the JDK has, and a JDK
+            // alias of one of the six, are not encodings of the language.
+            Assert.assertEquals(Arrays.asList("READ_FILE() unsupported encoding 'Shift_JIS'",
+                    "READ_FILE() unsupported encoding 'euckr'"), resultData.get("notInTheList"));
             Assert.assertEquals(21.0, ((Number) resultData.get("latin1")).doubleValue(), 0.0);
 
             // The bytes are the encoding's, and the write that failed left the file as it was.

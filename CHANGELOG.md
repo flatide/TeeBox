@@ -2,6 +2,21 @@
 
 All notable changes to TeeBox are documented here.
 
+## Unreleased
+
+- **Behavior change: the file encodings are a closed list** (spec v0.44.0, from the engine). The
+  text file built-ins take six encodings under eleven names — `UTF-8`/`UTF8`, `US-ASCII`/`ASCII`,
+  `ISO-8859-1`/`LATIN1`, `windows-1252`/`CP1252`, `EUC-KR`, `CP949`/`MS949`, in any letter case —
+  and nothing else. 1.54.0 also took every other charset of the JDK that keeps ASCII as it is
+  (`Shift_JIS`, `GBK`, `Big5`, `ISO-8859-15`, …) and the JDK's other names for the six (`l1`,
+  `ISO8859-1`, `euckr`, `ksc5601`, `windows-949`, …); a script that names one of those now gets
+  `READ_FILE() unsupported encoding 'Shift_JIS'` (a runtime error from `FILE_LINES`). The spec
+  closed the list so that a script runs alike in the Java, Rust and JavaScript runtimes. A file
+  in another encoding is still read and written back byte for byte as `ISO-8859-1`.
+- Editor: the `READ_FILE` reference entry lists the names and says the list is closed.
+- Engine 0.58.0 comes with it and changes nothing in TeeBox: it brings `--show-shell` and
+  `--show-result` to the debugger front ends of the engine's own CLI.
+
 ## 1.54.0
 
 **493 TeeBox tests (plus 79 admin UI script tests) green. Packaged with propertee2 0.57.0 at
