@@ -1243,8 +1243,10 @@ public class TeeBoxServerTest {
                 "  \"ice\": UNWRAP(LIST_DIR(baseDir, \"*.ice\")),\n" +
                 "  \"names\": UNWRAP(LIST_DIR_NAMES(baseDir)),\n" +
                 "  \"notIce\": UNWRAP(LIST_DIR_NAMES(baseDir, \"[!a]*\")),\n" +
+                "  \"several\": UNWRAP(LIST_DIR_NAMES(baseDir, \"*.ice, *.txt; sub\")),\n" +
                 "  \"missing\": LIST_DIR(baseDir + \"/nope\").value,\n" +
-                "  \"emptyPattern\": LIST_DIR_NAMES(baseDir, \"\").value\n" +
+                "  \"emptyPattern\": LIST_DIR_NAMES(baseDir, \"\").value,\n" +
+                "  \"emptyOne\": LIST_DIR(baseDir, \"*.ice,\").value\n" +
                 "}\n",
                 "list dir test",
                 Arrays.asList("test"),
@@ -1276,6 +1278,10 @@ public class TeeBoxServerTest {
             Assert.assertEquals("No such file or directory: " + new File(base, "nope").getAbsolutePath(),
                     resultData.get("missing"));
             Assert.assertEquals("LIST_DIR_NAMES() pattern must not be empty", resultData.get("emptyPattern"));
+            // spec v0.42.0: several patterns in one, separated by , or ;
+            Assert.assertEquals(Arrays.asList("a.ice file", "b.txt file", "sub dir"),
+                    nameTypes(resultData.get("several")));
+            Assert.assertEquals("LIST_DIR() pattern holds an empty pattern: *.ice,", resultData.get("emptyOne"));
         } finally {
             testServer.close();
         }

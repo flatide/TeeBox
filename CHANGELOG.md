@@ -2,6 +2,15 @@
 
 All notable changes to TeeBox are documented here.
 
+## Unreleased
+
+- **`LIST_DIR` and `LIST_DIR_NAMES` take several name patterns in one** (spec v0.42.0, from the
+  engine): `LIST_DIR("/some", "*.txt, *.png")` keeps the entries whose names match any one of the
+  patterns, separated by `,` or `;`. Spaces next to a separator are ignored, `{a,b}` alternatives
+  work as before, and one pattern left empty is an error Result. A pattern that used `,` or `;`
+  outside braces and sets to match that character in a name now holds two patterns: write `\,`
+  or `\;`. The editor's function reference describes it.
+
 ## 1.52.0
 
 **491 TeeBox tests (plus 79 admin UI script tests) green. Packaged with propertee2 0.55.0 at
