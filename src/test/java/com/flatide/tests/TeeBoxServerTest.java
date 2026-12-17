@@ -1688,6 +1688,142 @@ public class TeeBoxServerTest {
     }
 
     @Test
+    public void serverShouldReadAndWriteFilesInAnotherEncoding() throws Exception {
+        // Spec v0.43.0 (engine 0.57.0): the text file built-ins take the file's encoding as their
+        // last argument. Through TeeBox's provider the bytes on disk are the encoding's, a file that
+        // is not valid in the encoding named is an error Result naming the line, and a character the
+        // encoding has no bytes for writes nothing.
+        TestServer testServer = createServer();
+        try {
+            TeeBoxClient client = new TeeBoxClient(testServer.baseUrl, null);
+            client.registerScript(
+                "file_encodings",
+                "1",
+                "MKDIR(baseDir)\n" +
+                "f = baseDir + \"/legacy.txt\"\n" +
+                "text = \"한글 ABC\\r\\n둘째 줄\\n\"\n" +
+                "written = WRITE_FILE(f, text, \"EUC-KR\")\n" +
+                "lines = []\n" +
+                "loop line in FILE_LINES(f, \"EUC-KR\") do\n" +
+                "    lines = PUSH(lines, line)\n" +
+                "end\n" +
+                "appended = APPEND_FILE(f, \"똠\\n\", \"CP949\")\n" +
+                "return {\n" +
+                "  \"written\": written.ok and appended.ok,\n" +
+                "  \"size\": UNWRAP(FILE_INFO(f)).size,\n" +
+                "  \"same\": UNWRAP(READ_FILE(f, \"cp949\")) == text + \"똠\\n\",\n" +
+                "  \"lines\": lines,\n" +
+                "  \"window\": UNWRAP(READ_LINES(f, 3, \"MS949\")),\n" +
+                "  \"notEucKr\": READ_FILE(f, \"EUC-KR\").value,\n" +
+                "  \"notInEncoding\": WRITE_FILE(f, \"a😀\", \"EUC-KR\").value,\n" +
+                "  \"unsupported\": READ_LINES(f, \"UTF-16\").value,\n" +
+                "  \"latin1\": LEN(UNWRAP(READ_FILE(f, \"ISO-8859-1\")))\n" +
+                "}\n",
+                "file encodings test",
+                Arrays.asList("test"),
+                true
+            );
+            File base = new File(testServer.dataDir, "file-encodings");
+            Map<String, Object> props = new LinkedHashMap<String, Object>();
+            props.put("baseDir", base.getAbsolutePath());
+
+            String runId = (String) client.submitRun("file_encodings", null, props).get("runId");
+            Assert.assertEquals("COMPLETED", client.waitForRunTerminal(runId, 8000L).get("status"));
+            @SuppressWarnings("unchecked")
+            Map<String, Object> resultData = (Map<String, Object>) client.getRunResult(runId).get("resultData");
+            String legacy = new File(base, "legacy.txt").getAbsolutePath();
+            Assert.assertEquals(Boolean.TRUE, resultData.get("written"));
+            Assert.assertEquals(21.0, ((Number) resultData.get("size")).doubleValue(), 0.0);
+            Assert.assertEquals(Boolean.TRUE, resultData.get("same"));
+            Assert.assertEquals(Arrays.asList("한글 ABC", "둘째 줄"), resultData.get("lines"));
+            Assert.assertEquals(Arrays.asList("똠"), resultData.get("window"));
+            Assert.assertEquals("READ_FILE() cannot read '" + legacy + "': line 3 is not valid EUC-KR",
+                    resultData.get("notEucKr"));
+            Assert.assertEquals("WRITE_FILE() cannot write '" + legacy + "': '😀' (U+1F600) is not in EUC-KR",
+                    resultData.get("notInEncoding"));
+            Assert.assertEquals("READ_LINES() unsupported encoding 'UTF-16'", resultData.get("unsupported"));
+            Assert.assertEquals(21.0, ((Number) resultData.get("latin1")).doubleValue(), 0.0);
+
+            // The bytes are the encoding's, and the write that failed left the file as it was.
+            java.io.ByteArrayOutputStream expected = new java.io.ByteArrayOutputStream();
+            expected.write("한글 ABC\r\n둘째 줄\n".getBytes(java.nio.charset.Charset.forName("EUC-KR")));
+            expected.write("똠\n".getBytes(java.nio.charset.Charset.forName("x-windows-949")));
+            Assert.assertArrayEquals(expected.toByteArray(),
+                    java.nio.file.Files.readAllBytes(new File(base, "legacy.txt").toPath()));
+        } finally {
+            testServer.close();
+        }
+    }
+
+    @Test
+    public void serverShouldReadUtf8StrictlyAndReadFileAsItIs() throws Exception {
+        // Engine 0.57.0 (spec v0.43.0): without an encoding a file is UTF-8, read as the spec has it.
+        // Until then TeeBox's provider put U+FFFD in place of bytes that are not valid UTF-8 and the
+        // read succeeded, and READ_FILE came back put together from the lines — "\r\n" as "\n", and
+        // without the final line terminator.
+        TestServer testServer = createServer();
+        try {
+            File base = new File(testServer.dataDir, "utf8-files");
+            Assert.assertTrue(base.mkdirs());
+            java.nio.file.Files.write(new File(base, "crlf.txt").toPath(),
+                    "a\r\nb\r\n".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            java.nio.file.Files.write(new File(base, "version.txt").toPath(),
+                    "v1.2.3\n".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            java.io.ByteArrayOutputStream legacy = new java.io.ByteArrayOutputStream();
+            legacy.write("name\n".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            legacy.write("한글\n".getBytes(java.nio.charset.Charset.forName("x-windows-949")));
+            java.nio.file.Files.write(new File(base, "legacy.txt").toPath(), legacy.toByteArray());
+
+            TeeBoxClient client = new TeeBoxClient(testServer.baseUrl, null);
+            client.registerScript(
+                "utf8_files",
+                "1",
+                "copied = WRITE_FILE(baseDir + \"/copy.txt\", UNWRAP(READ_FILE(baseDir + \"/crlf.txt\")))\n" +
+                "return {\n" +
+                "  \"crlf\": UNWRAP(READ_FILE(baseDir + \"/crlf.txt\")) == \"a\\r\\nb\\r\\n\",\n" +
+                "  \"version\": UNWRAP(READ_FILE(baseDir + \"/version.txt\")),\n" +
+                "  \"trimmed\": TRIM(UNWRAP(READ_FILE(baseDir + \"/version.txt\"))),\n" +
+                "  \"lines\": UNWRAP(READ_LINES(baseDir + \"/crlf.txt\")),\n" +
+                "  \"copied\": copied.ok,\n" +
+                "  \"legacyFile\": READ_FILE(baseDir + \"/legacy.txt\").value,\n" +
+                "  \"legacyLines\": READ_LINES(baseDir + \"/legacy.txt\").value,\n" +
+                "  \"legacyJson\": READ_JSON_FILE(baseDir + \"/legacy.txt\").value,\n" +
+                "  \"firstLine\": UNWRAP(READ_LINES(baseDir + \"/legacy.txt\", 1, 1)),\n" +
+                "  \"named\": UNWRAP(READ_LINES(baseDir + \"/legacy.txt\", \"CP949\"))\n" +
+                "}\n",
+                "utf-8 files test",
+                Arrays.asList("test"),
+                true
+            );
+            Map<String, Object> props = new LinkedHashMap<String, Object>();
+            props.put("baseDir", base.getAbsolutePath());
+
+            String runId = (String) client.submitRun("utf8_files", null, props).get("runId");
+            Assert.assertEquals("COMPLETED", client.waitForRunTerminal(runId, 8000L).get("status"));
+            @SuppressWarnings("unchecked")
+            Map<String, Object> resultData = (Map<String, Object>) client.getRunResult(runId).get("resultData");
+            String legacyPath = new File(base, "legacy.txt").getAbsolutePath();
+            Assert.assertEquals(Boolean.TRUE, resultData.get("crlf"));
+            Assert.assertEquals("v1.2.3\n", resultData.get("version"));
+            Assert.assertEquals("v1.2.3", resultData.get("trimmed"));
+            Assert.assertEquals(Arrays.asList("a", "b"), resultData.get("lines"));
+            Assert.assertEquals(Boolean.TRUE, resultData.get("copied"));
+            Assert.assertArrayEquals(java.nio.file.Files.readAllBytes(new File(base, "crlf.txt").toPath()),
+                    java.nio.file.Files.readAllBytes(new File(base, "copy.txt").toPath()));
+            Assert.assertEquals("READ_FILE() cannot read '" + legacyPath + "': line 2 is not valid UTF-8",
+                    resultData.get("legacyFile"));
+            Assert.assertEquals("READ_LINES() cannot read '" + legacyPath + "': line 2 is not valid UTF-8",
+                    resultData.get("legacyLines"));
+            Assert.assertEquals("READ_JSON_FILE() cannot read '" + legacyPath + "': line 2 is not valid UTF-8",
+                    resultData.get("legacyJson"));
+            Assert.assertEquals(Arrays.asList("name"), resultData.get("firstLine"));   // only the lines it returns
+            Assert.assertEquals(Arrays.asList("name", "한글"), resultData.get("named"));
+        } finally {
+            testServer.close();
+        }
+    }
+
+    @Test
     public void serverShouldReadFileLinesArraysThroughRuns() throws Exception {
         // Spec v0.26.0 (engine 0.35.0): FILE_LINES(path) is an ordinary array the engine reads as it
         // is used — a loop streams the file, LEN counts it — and the host boundary (an explicit

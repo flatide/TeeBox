@@ -2,6 +2,38 @@
 
 All notable changes to TeeBox are documented here.
 
+## Unreleased
+
+- **Text files that are not UTF-8 can be read and written** (spec v0.43.0, from the engine):
+  `READ_FILE`, `READ_LINES`, `FILE_LINES`, `WRITE_FILE`, `WRITE_LINES` and `APPEND_FILE` take the
+  file's encoding as their last argument — `READ_FILE(path, "EUC-KR")`,
+  `WRITE_FILE(path, text, "EUC-KR")`, `READ_LINES(path, "CP949")` — so a file an older system
+  wrote can be read, changed and written back as it was, or converted by writing it with another
+  encoding. Known here: `EUC-KR`, `CP949` (`MS949`; Korean as Windows writes it), `US-ASCII`,
+  `ISO-8859-1` (reads any file and writes it back byte for byte), `windows-1252`, and the JDK's
+  other charsets that write ASCII as ASCII (`Shift_JIS`, `GBK`, `Big5`, ...). `UTF-16` and
+  `UTF-32` are not taken (`READ_FILE() unsupported encoding 'UTF-16'`).
+- **Nothing is replaced.** A file that is not valid in the encoding named is an error Result
+  naming the line (`READ_FILE() cannot read '/data/legacy.txt': line 3 is not valid EUC-KR`), and
+  text with a character the encoding has no bytes for is not written — the file stays as it was
+  (`WRITE_FILE() cannot write '/data/out.txt': '한' (U+D55C) is not in ISO-8859-1`).
+- **Behavior change — a file that is not valid UTF-8 is no longer read as damaged text.** Without
+  an encoding a file is UTF-8, and TeeBox put `�` in place of the bytes that are not: a legacy
+  file came in damaged, the call succeeded, and writing the text back destroyed the file.
+  `READ_FILE`, `READ_LINES` and `READ_JSON_FILE` now return an error Result naming the line
+  (`READ_FILE() cannot read '/data/legacy.txt': line 2 is not valid UTF-8`), as the engine's CLI
+  and `FILE_LINES` already did. `READ_LINES` looks only at the lines it returns. A script that
+  read such a file and lived with the `�` must name the file's encoding.
+- **Behavior change — `READ_FILE` returns the file as it is.** TeeBox put the result together
+  from the file's lines, so `\r\n` came back as `\n` and the final line terminator was dropped;
+  the spec has always said content-exact, and the engine's CLI did it. A file read and written
+  back is now the same bytes. **A script that used a one-line file's content as it came —
+  `UNWRAP(READ_FILE(f)) == "v1.2.3"`, or the content put into a path or a command — now gets the
+  final `\n` as well: wrap it in `TRIM(...)`,** or read the line with `READ_LINES(f).value.1`.
+- **A last argument that was ignored is now read**: `WRITE_FILE(path, text, 5)` is a runtime
+  error, and a string there is taken as an encoding.
+- The editor's function reference describes the `encoding` argument of the six functions.
+
 ## 1.53.0
 
 **491 TeeBox tests (plus 79 admin UI script tests) green. Packaged with propertee2 0.56.0 at
