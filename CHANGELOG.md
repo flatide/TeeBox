@@ -2,7 +2,10 @@
 
 All notable changes to TeeBox are documented here.
 
-## Unreleased
+## 1.54.0
+
+**493 TeeBox tests (plus 79 admin UI script tests) green. Packaged with propertee2 0.57.0 at
+`00b2dfb3aa90`.**
 
 - **Text files that are not UTF-8 can be read and written** (spec v0.43.0, from the engine):
   `READ_FILE`, `READ_LINES`, `FILE_LINES`, `WRITE_FILE`, `WRITE_LINES` and `APPEND_FILE` take the
