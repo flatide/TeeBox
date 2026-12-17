@@ -2,7 +2,10 @@
 
 All notable changes to TeeBox are documented here.
 
-## Unreleased
+## 1.55.0
+
+**493 TeeBox tests (plus 79 admin UI script tests) green. Packaged with propertee2 0.59.0 at
+`9067cf2dff55`.**
 
 - **Behavior change: the file encodings are a closed list** (spec v0.44.0, from the engine). The
   text file built-ins take six encodings under eleven names — `UTF-8`/`UTF8`, `US-ASCII`/`ASCII`,
