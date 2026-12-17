@@ -2,7 +2,10 @@
 
 All notable changes to TeeBox are documented here.
 
-## Unreleased
+## 1.53.0
+
+**491 TeeBox tests (plus 79 admin UI script tests) green. Packaged with propertee2 0.56.0 at
+`fb7d54afeba6`.**
 
 - **`LIST_DIR` and `LIST_DIR_NAMES` take several name patterns in one** (spec v0.42.0, from the
   engine): `LIST_DIR("/some", "*.txt, *.png")` keeps the entries whose names match any one of the
