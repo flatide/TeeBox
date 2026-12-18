@@ -2,7 +2,10 @@
 
 All notable changes to TeeBox are documented here.
 
-## Unreleased
+## 1.56.0
+
+**494 TeeBox tests (plus 79 admin UI script tests) green. Packaged with propertee2 0.60.0 at
+`4b424af4f003`.**
 
 - **A script can say how far it has come, and the run page shows it** (spec v0.45.0, from the
   engine): `PROGRESS(value)` keeps any value — `37`, `"2/3"`, `{"done": 2, "of": 3}` — as the
