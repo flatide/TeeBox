@@ -1303,6 +1303,13 @@ components:
         resultKeyName:
           type: string
           nullable: true
+        progress:
+          type: string
+          nullable: true
+          description: >
+            What the thread last gave PROGRESS(value) (spec v0.45.0), as the text PRINT would show,
+            cut at 300 characters; null until it has given one. Thread 0 is the main thread, whose
+            progress is also what the monitor of a block it runs gives.
         resultSummary:
           type: string
           nullable: true

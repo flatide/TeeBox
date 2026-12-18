@@ -9,6 +9,8 @@ public class RunThreadInfo {
     public Long sleepUntil;
     public boolean asyncPending;
     public String resultKeyName;
+    /** What the thread last gave PROGRESS (spec v0.45.0), as text of up to 300 characters; null until it has. */
+    public String progress;
     public String resultSummary;
     public String errorMessage;
     public long updatedAt;
@@ -23,6 +25,7 @@ public class RunThreadInfo {
         copy.sleepUntil = sleepUntil;
         copy.asyncPending = asyncPending;
         copy.resultKeyName = resultKeyName;
+        copy.progress = progress;
         copy.resultSummary = resultSummary;
         copy.errorMessage = errorMessage;
         copy.updatedAt = updatedAt;

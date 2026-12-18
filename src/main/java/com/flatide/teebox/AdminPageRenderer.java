@@ -2251,7 +2251,7 @@ public class AdminPageRenderer {
         boolean actions = run.status == RunStatus.RUNNING && canModifyRunId(run.runId);
         StringBuilder sb = new StringBuilder();
         sb.append("<div class='table-wrap'><table><thead><tr>");
-        sb.append("<th>ID</th><th>Name</th><th>State</th><th>Parent</th><th>Key</th><th>Result</th><th>Error</th><th>Updated</th>");
+        sb.append("<th>ID</th><th>Name</th><th>State</th><th>Parent</th><th>Key</th><th>Progress</th><th>Result</th><th>Error</th><th>Updated</th>");
         if (actions) {
             sb.append("<th>Actions</th>");
         }
@@ -2263,6 +2263,8 @@ public class AdminPageRenderer {
             sb.append("<td>").append(statusBadge(thread.state)).append("</td>");
             sb.append("<td class='dim'>").append(formatParentThread(thread.parentId, threads)).append("</td>");
             sb.append("<td class='mono'>").append(escape(thread.resultKeyName)).append("</td>");
+            // what the thread last gave PROGRESS (spec v0.45.0); empty until it has
+            sb.append("<td>").append(escape(thread.progress)).append("</td>");
             sb.append("<td>").append(escape(thread.resultSummary)).append("</td>");
             sb.append("<td>").append(escape(thread.errorMessage)).append("</td>");
             sb.append("<td class='dim'>").append(escape(formatTime(thread.updatedAt))).append("</td>");

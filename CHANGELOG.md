@@ -2,6 +2,25 @@
 
 All notable changes to TeeBox are documented here.
 
+## Unreleased
+
+- **A script can say how far it has come, and the run page shows it** (spec v0.45.0, from the
+  engine): `PROGRESS(value)` keeps any value — `37`, `"2/3"`, `{"done": 2, "of": 3}` — as the
+  progress of the thread that calls it. The run page's Threads table has a **Progress** column,
+  and `GET /api/admin/runs/{runId}/threads` a `progress` field (the text `PRINT` would show, up to
+  300 characters; absent until the thread gives one). It stays with the thread after the thread
+  has ended.
+  - Outside a `multi` block it is the main thread's progress (thread 0), so a script without
+    threads can report too.
+  - A monitor reads a worker's progress as `result.key.value.progress`, and a `PROGRESS` in a
+    monitor body is the progress of the thread that runs the block — so the monitor of a
+    top-level block can count the workers that have ended and show `"4 of 10 ended"` as the run's.
+  - Until now a script could only print its progress, or write a file for its monitor to read.
+- A monitor that prints, compares or loops over a whole thread-information object meets the new
+  `progress` field; one that reads fields by name is not affected.
+- Editor: `PROGRESS` is in the function reference and highlighted, and the inlined browser bundle
+  is refreshed from propertee-js so the pre-check runs it.
+
 ## 1.55.0
 
 **493 TeeBox tests (plus 79 admin UI script tests) green. Packaged with propertee2 0.59.0 at

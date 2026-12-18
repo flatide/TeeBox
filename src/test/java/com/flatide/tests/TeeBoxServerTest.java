@@ -1472,6 +1472,93 @@ public class TeeBoxServerTest {
     }
 
     @Test
+    public void serverShouldShowEachThreadsProgress() throws Exception {
+        // Spec v0.45.0 (engine 0.60.0): PROGRESS(value) says how far a thread has come. The thread
+        // list and the run page show it while the thread runs and after it has ended — a worker's
+        // own, and the main thread's, which here the monitor of the block it runs gives for it.
+        TestServer testServer = createServer();
+        try {
+            TeeBoxClient client = new TeeBoxClient(testServer.baseUrl, null);
+            client.registerScript(
+                "progress",
+                "1",
+                "function work(n) do\n" +
+                "    PROGRESS(n + \" started\")\n" +
+                "    SLEEP(1500)\n" +
+                "    PROGRESS({\"n\": n, \"done\": true})\n" +
+                "    return n\n" +
+                "end\n" +
+                "function quiet() do\n" +
+                "    return 0\n" +
+                "end\n" +
+                "PROGRESS(\"starting\")\n" +
+                "multi r do\n" +
+                "    thread a: work(1)\n" +
+                "    thread b: work(2)\n" +
+                "    thread q: quiet()\n" +
+                "monitor 100\n" +
+                "    ended = 0\n" +
+                "    loop k, e in r do\n" +
+                "        if e.status != \"running\" then\n" +
+                "            ended = ended + 1\n" +
+                "        end\n" +
+                "    end\n" +
+                "    PROGRESS(ended + \" of \" + LEN(r) + \" ended\")\n" +
+                "end\n" +
+                "return r.a.value + r.b.value\n",
+                "thread progress test",
+                Arrays.asList("test"),
+                true
+            );
+            String runId = (String) client.submitRun("progress", null, new LinkedHashMap<String, Object>()).get("runId");
+            String base = testServer.baseUrl;
+
+            // While a and b sleep: their own progress, and the main thread's from the monitor.
+            Map<String, String> running = new LinkedHashMap<String, String>();
+            long deadline = System.currentTimeMillis() + 10000L;
+            while (System.currentTimeMillis() < deadline) {
+                running = threadProgress(base, runId);
+                if ("1 started".equals(running.get("a")) && "1 of 3 ended".equals(running.get("main"))) {
+                    break;
+                }
+                Thread.sleep(20);
+            }
+            Assert.assertEquals("1 started", running.get("a"));
+            Assert.assertEquals("2 started", running.get("b"));
+            Assert.assertEquals("1 of 3 ended", running.get("main"));
+            Assert.assertFalse("a thread that gave none has none", running.containsKey("q"));
+            String page = getHtml(base + "/admin/runs/" + runId, 200);
+            Assert.assertTrue(page.contains("<th>Progress</th>"));
+            Assert.assertTrue(page.contains("<td>1 started</td>"));
+            Assert.assertTrue(page.contains("<td>1 of 3 ended</td>"));
+
+            // After the run: each thread's last progress stays with it.
+            Assert.assertEquals("COMPLETED", client.waitForRunTerminal(runId, 15000L).get("status"));
+            Map<String, String> ended = threadProgress(base, runId);
+            Assert.assertEquals("{ \"n\": 1, \"done\": true }", ended.get("a"));
+            Assert.assertEquals("{ \"n\": 2, \"done\": true }", ended.get("b"));
+            Assert.assertEquals("3 of 3 ended", ended.get("main"));
+            Assert.assertFalse(ended.containsKey("q"));
+            Assert.assertTrue(getHtml(base + "/admin/runs/" + runId, 200).contains("<td>3 of 3 ended</td>"));
+            Assert.assertEquals(3.0, ((Number) client.getRunResult(runId).get("resultData")).doubleValue(), 0.0);
+        } finally {
+            testServer.close();
+        }
+    }
+
+    /** Each thread's progress as the thread list gives it, by result key ("main" for thread 0); none, no entry. */
+    private Map<String, String> threadProgress(String base, String runId) throws IOException {
+        Map<String, String> progress = new LinkedHashMap<String, String>();
+        for (Map<String, Object> thread : getJsonList(base + "/api/admin/runs/" + runId + "/threads", 200)) {
+            String key = thread.get("resultKeyName") != null ? (String) thread.get("resultKeyName") : (String) thread.get("name");
+            if (thread.get("progress") != null) {
+                progress.put(key, (String) thread.get("progress"));
+            }
+        }
+        return progress;
+    }
+
+    @Test
     public void serverShouldStopOrKillOneThreadFromTheThreadTable() throws Exception {
         // Spec v0.39.0 (engine 0.51.0): the run page's thread table stops or kills one multi
         // worker, as the script's STOP_THREAD/KILL_THREAD would — Stop after its `onstop` block,

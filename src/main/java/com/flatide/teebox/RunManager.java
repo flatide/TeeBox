@@ -1748,6 +1748,9 @@ public class RunManager {
         info.asyncPending = thread.asyncFuture != null;
         info.resultKeyName = thread.resultKeyName;
         info.updatedAt = System.currentTimeMillis();
+        if (thread.progress != null) {
+            info.progress = summarizeValue(thread.progress);     // PROGRESS(value), spec v0.45.0
+        }
         if (thread.result != null) {
             info.resultSummary = summarizeValue(thread.result);
         }
