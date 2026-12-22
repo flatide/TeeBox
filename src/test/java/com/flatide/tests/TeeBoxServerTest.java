@@ -1227,6 +1227,7 @@ public class TeeBoxServerTest {
             Assert.assertTrue(new File(base, "sub").mkdirs());
             Files.write(new File(base, "a.ice").toPath(), "aa".getBytes("UTF-8"));
             Files.write(new File(base, "b.txt").toPath(), "b".getBytes("UTF-8"));
+            Files.write(new File(base, ".rc.txt").toPath(), "rc".getBytes("UTF-8"));
             try {
                 Files.createSymbolicLink(new File(base, "broken").toPath(), Path.of("missing", "target"));
                 Files.createSymbolicLink(new File(base, "to-a").toPath(), Path.of("a.ice"));
@@ -1246,7 +1247,10 @@ public class TeeBoxServerTest {
                 "  \"several\": UNWRAP(LIST_DIR_NAMES(baseDir, \"*.ice, *.txt; sub\")),\n" +
                 "  \"missing\": LIST_DIR(baseDir + \"/nope\").value,\n" +
                 "  \"emptyPattern\": LIST_DIR_NAMES(baseDir, \"\").value,\n" +
-                "  \"emptyOne\": LIST_DIR(baseDir, \"*.ice,\").value\n" +
+                "  \"emptyOne\": LIST_DIR(baseDir, \"*.ice,\").value,\n" +
+                "  \"dirs\": UNWRAP(LIST_DIR_NAMES(baseDir, {\"type\": \"dir\"})),\n" +
+                "  \"files\": UNWRAP(LIST_DIR(baseDir, \"*\", {\"type\": \"file\", \"hidden\": true})),\n" +
+                "  \"unknownType\": LIST_DIR(baseDir, \"*\", {\"type\": \"folder\"}).value\n" +
                 "}\n",
                 "list dir test",
                 Arrays.asList("test"),
@@ -1282,12 +1286,18 @@ public class TeeBoxServerTest {
             Assert.assertEquals(Arrays.asList("a.ice file", "b.txt file", "sub dir"),
                     nameTypes(resultData.get("several")));
             Assert.assertEquals("LIST_DIR() pattern holds an empty pattern: *.ice,", resultData.get("emptyOne"));
+            // spec v0.46.0: options pick types and hidden entries, which the listings above leave out
+            Assert.assertEquals(Arrays.asList("sub dir"), nameTypes(resultData.get("dirs")));
+            Assert.assertEquals(Arrays.asList(".rc.txt file", "a.ice file", "b.txt file", "to-a file"),
+                    nameTypes(resultData.get("files")));
+            Assert.assertEquals("LIST_DIR() unsupported type 'folder' (use file, dir or link)",
+                    resultData.get("unknownType"));
         } finally {
             testServer.close();
         }
     }
 
-    /** LIST_DIR_NAMES entries as "name type" strings. */
+    /** LIST_DIR / LIST_DIR_NAMES entries as "name type" strings. */
     @SuppressWarnings("unchecked")
     private static List<String> nameTypes(Object entries) {
         List<String> out = new ArrayList<String>();

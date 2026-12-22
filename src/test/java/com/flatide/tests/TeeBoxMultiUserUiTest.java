@@ -441,7 +441,7 @@ public class TeeBoxMultiUserUiTest {
             // Spec v0.27.0 (engine 0.36.0): LIST_DIR takes a name pattern, and LIST_DIR_NAMES is
             // highlighted and documented like the rest.
             Assert.assertTrue("LIST_DIR_NAMES in the highlighter regex", html.contains("|LIST_DIR|LIST_DIR_NAMES|"));
-            Assert.assertTrue("LIST_DIR panel entry at spec v0.27.0", html.contains("sig: 'LIST_DIR(path, [pattern])'"));
+            Assert.assertTrue("LIST_DIR panel entry at spec v0.46.0", html.contains("sig: 'LIST_DIR(path, [pattern], [options])'"));
             Assert.assertTrue("LIST_DIR_NAMES documented in the panel", html.contains("name: 'LIST_DIR_NAMES'"));
             // Spec v0.28.0 (engine 0.37.0): LIST_DIR_NAMES returns each entry's name and type.
             Assert.assertTrue("LIST_DIR_NAMES panel entry at spec v0.28.0",

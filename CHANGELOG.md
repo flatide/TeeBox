@@ -2,6 +2,21 @@
 
 All notable changes to TeeBox are documented here.
 
+## Unreleased
+
+- **Behavior change — `LIST_DIR` and `LIST_DIR_NAMES` leave out hidden entries** (spec v0.46.0,
+  from the engine). An entry whose name starts with a dot, such as `.env` or `.git`, was always
+  listed; now it is listed only when the script asks: `LIST_DIR(path, "*", {"hidden": true})`. The
+  pattern does not change this: `LIST_DIR(path, ".env*")` gives an empty array without the option,
+  so a registered script that lists such names has to be edited.
+- **A script can ask for folders only, files only, or both** (spec v0.46.0): the new last argument
+  is an object, `LIST_DIR(".", "*.png", {"type": "file"})`, with `"file"`, `"dir"` or `"link"`, or
+  several separated by commas, `"dir, file"`. It needs no pattern before it:
+  `LIST_DIR(path, {"type": "dir"})`. To `LIST_DIR_NAMES` every link is a `"link"`, so there
+  `"file, link"` keeps the links to files too. The editor's function reference describes both.
+- The inlined browser bundle is refreshed from propertee-js (`8212bc6`), in which each thread sets
+  up its own `multi` blocks. The editor uses the bundle only to check a script before it is saved.
+
 ## 1.56.1
 
 **494 Java tests and 82 admin UI script tests passed. Three process group tests require

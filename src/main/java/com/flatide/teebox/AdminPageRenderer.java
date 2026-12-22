@@ -48,7 +48,7 @@ public class AdminPageRenderer {
     private static final String SCRIPT_SAVE_JS = loadResource("/script-save.js");
     private static final String DEBUG_SPLIT_JS = loadResource("/debug-split.js");
     private static final String ADMIN_SESSION_JS = loadResource("/admin-session.js");
-    /** The propertee-js browser bundle, copied verbatim from ../propertee-js/docs/dist/ — provides
+    /** The propertee-js browser bundle, copied verbatim from ../propertee-js/browser/ — provides
      *  the client-side checkScript (syntax + builtin lint) used by the editor pre-check. Inlined
      *  (TeeBox serves no static files) and emitted only on the script detail page. Refresh the
      *  copy when the language spec moves. */
