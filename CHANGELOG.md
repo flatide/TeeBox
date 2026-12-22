@@ -2,7 +2,10 @@
 
 All notable changes to TeeBox are documented here.
 
-## Unreleased
+## 1.57.0
+
+**494 Java tests and 82 admin UI script tests passed. Three process group tests require
+`setsid` and were skipped. Packaged with propertee2 0.61.0 at `740ae1891e2d`.**
 
 - **Behavior change — `LIST_DIR` and `LIST_DIR_NAMES` leave out hidden entries** (spec v0.46.0,
   from the engine). An entry whose name starts with a dot, such as `.env` or `.git`, was always
