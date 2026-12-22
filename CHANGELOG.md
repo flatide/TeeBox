@@ -2,6 +2,17 @@
 
 All notable changes to TeeBox are documented here.
 
+## 1.56.1
+
+**494 Java tests and 82 admin UI script tests passed. Three process group tests require
+`setsid` and were skipped. Packaged with propertee2 0.60.0 at `4b424af4f003`.**
+
+- **Admin sessions now expire after eight hours of inactivity.** Previously, users were
+  signed out eight hours after login even while working. Navigating or saving renews both
+  the server session and the browser cookie. During long edits, the page also reports
+  user input at most once a minute. Auto-refresh and debugger polling alone do not
+  extend the session.
+
 ## 1.56.0
 
 **494 TeeBox tests (plus 79 admin UI script tests) green. Packaged with propertee2 0.60.0 at
