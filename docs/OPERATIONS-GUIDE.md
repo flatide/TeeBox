@@ -120,6 +120,10 @@ The `/admin` HTML UI has its own cookie/session login, **independent of the API 
   "admin"|"monitor"|"user"}`. Manage it from the admin UI (see below) or edit the file by hand; it is read
   fresh on every login, so hand-edits apply without a restart. Setting `adminUser` (and optionally
   `adminPassword`) seeds the roster with one admin at startup when it is missing/empty.
+- **Session expiry** — sign in again after **8 hours** without activity reaching the server.
+  Navigating or saving renews both the server session and the browser cookie. During long edits,
+  the page reports activity such as typing, clicking or using the mouse wheel at most once per
+  minute, even without a save. Auto-refresh and debugger polling alone do not extend the session.
 - **Passwords** — stored as PBKDF2 hashes in the TeeBox-managed `dataDir/users/credentials.json`
   (plaintext never stored). The admin chooses per user: set an **initial/temporary password** when
   adding or resetting (recorded immediately — nobody else can claim the account), or leave it blank

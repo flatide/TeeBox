@@ -273,7 +273,7 @@ public class TeeBoxServer {
                     Map<String, String> form = parseForm(exchange);
                     String token = sessionManager.login(form.get("user"), form.get("password"));
                     if (token != null) {
-                        exchange.getResponseHeaders().add("Set-Cookie", sessionCookieName + "=" + token + "; HttpOnly; Path=/admin; Max-Age=28800");
+                        setSessionCookie(exchange, token);
                         redirect(exchange, "/admin");
                     } else {
                         writeHtml(exchange, HttpURLConnection.HTTP_OK, pageRenderer.renderLoginPage("Invalid username or password"));
@@ -284,13 +284,15 @@ public class TeeBoxServer {
                 if ("POST".equals(method) && "/admin/logout".equals(path)) {
                     String token = getSessionToken(exchange);
                     sessionManager.logout(token);
-                    exchange.getResponseHeaders().add("Set-Cookie", sessionCookieName + "=; HttpOnly; Path=/admin; Max-Age=0");
+                    setSessionCookie(exchange, null);
                     redirect(exchange, "/admin");
                     return;
                 }
 
                 // Resolve the current session (null when not logged in, or in open mode).
-                AdminSessionManager.Session session = sessionManager.getSession(getSessionToken(exchange));
+                String sessionToken = getSessionToken(exchange);
+                boolean renew = !isAdminPoll(exchange);
+                AdminSessionManager.Session session = sessionManager.getSession(sessionToken, renew);
                 boolean loginRequired = sessionManager.isLoginRequired();
                 boolean loggedIn = !loginRequired || session != null;
                 // Gate the whole admin UI behind login when a roster exists — GET as well as POST. The
@@ -298,6 +300,14 @@ public class TeeBoxServer {
                 // (Otherwise unauthenticated clients could read script source and run/task output via GET.)
                 if (!loggedIn) {
                     redirect(exchange, "/admin/login");
+                    return;
+                }
+                if (session != null && renew) {
+                    setSessionCookie(exchange, sessionToken);
+                }
+                if ("POST".equals(method) && "/admin/session/touch".equals(path)) {
+                    exchange.sendResponseHeaders(HttpURLConnection.HTTP_NO_CONTENT, -1);
+                    exchange.close();
                     return;
                 }
 
@@ -2825,6 +2835,22 @@ public class TeeBoxServer {
         } catch (NumberFormatException e) {
             return defaultValue;
         }
+    }
+
+    // The UI polls these even in an unattended tab. Actual input on the page (including a manual
+    // refresh or filter change) is reported separately by the session activity listener.
+    private boolean isAdminPoll(HttpExchange exchange) {
+        if (!"GET".equals(exchange.getRequestMethod())) return false;
+        String path = exchange.getRequestURI().getPath();
+        return path.startsWith("/admin/fragments/")
+                || (path.startsWith("/admin/debug/") && (path.endsWith("/state") || path.contains("/command/")))
+                || ("/admin/debug".equals(path) && "auto=1".equals(exchange.getRequestURI().getRawQuery()));
+    }
+
+    private void setSessionCookie(HttpExchange exchange, String token) {
+        long maxAge = token == null ? 0 : sessionManager.cookieMaxAgeSeconds();
+        exchange.getResponseHeaders().set("Set-Cookie", sessionCookieName + "=" + (token == null ? "" : token)
+                + "; HttpOnly; Path=/admin; Max-Age=" + maxAge);
     }
 
     private String getSessionToken(HttpExchange exchange) {

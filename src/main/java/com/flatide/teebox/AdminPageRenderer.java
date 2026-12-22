@@ -47,6 +47,7 @@ public class AdminPageRenderer {
     private static final String SCRIPTS_SEARCH_JS = loadResource("/scripts-search.js");
     private static final String SCRIPT_SAVE_JS = loadResource("/script-save.js");
     private static final String DEBUG_SPLIT_JS = loadResource("/debug-split.js");
+    private static final String ADMIN_SESSION_JS = loadResource("/admin-session.js");
     /** The propertee-js browser bundle, copied verbatim from ../propertee-js/docs/dist/ — provides
      *  the client-side checkScript (syntax + builtin lint) used by the editor pre-check. Inlined
      *  (TeeBox serves no static files) and emitted only on the script detail page. Refresh the
@@ -1069,7 +1070,9 @@ public class AdminPageRenderer {
             sb.append("</tbody></table></div>");
         }
         sb.append("</div>");
-        sb.append("<script>window.refreshPage=function(){window.location.reload();};</script>");
+        // This list auto-refreshes by navigation. Remove the marker so a manual reload counts as use.
+        sb.append("<script>if(location.search==='?auto=1')history.replaceState(null,'',location.pathname+location.hash);");
+        sb.append("window.refreshPage=function(){location.replace('/admin/debug?auto=1'+location.hash);};</script>");
         sb.append(pageEnd());
         return sb.toString();
     }
@@ -2601,6 +2604,9 @@ public class AdminPageRenderer {
 
     private String pageEnd() {
         StringBuilder sb = new StringBuilder();
+        if (currentUser() != null) {
+            sb.append("<script>").append(ADMIN_SESSION_JS).append("</script>");
+        }
         sb.append("<script>");
         sb.append("(function(){");
         sb.append("var KEY='teebox-auto-refresh';");

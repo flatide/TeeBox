@@ -4,18 +4,20 @@ import java.security.SecureRandom;
 import java.util.Iterator;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeUnit;
+import java.util.function.LongSupplier;
 
 /**
  * In-memory session manager for the admin UI, backed by a {@link UserStore} (multi-user roster +
  * password hashes). Sessions carry the authenticated username and role and expire after a
- * configurable timeout (default 8 hours).
+ * configurable period of inactivity (default 8 hours).
  *
  * <p>Login is required only when a roster exists ({@link UserStore#hasRoster()}); with no roster the
  * UI stays open (the historical open-by-default posture). Passwords are set on <i>first login</i>:
  * a roster user with no stored credential has the password they type recorded and hashed.
  */
 public class AdminSessionManager {
-    private static final long DEFAULT_SESSION_TIMEOUT_MS = 8L * 60L * 60L * 1000L;
+    private static final long DEFAULT_SESSION_TIMEOUT_MS = TimeUnit.HOURS.toMillis(8);
     private static final SecureRandom RANDOM = new SecureRandom();
 
     /** An authenticated admin-UI session. */
@@ -41,6 +43,7 @@ public class AdminSessionManager {
 
     private final UserStore userStore;
     private final long sessionTimeoutMs;
+    private final LongSupplier clock;
     private final ConcurrentHashMap<String, Session> sessions = new ConcurrentHashMap<String, Session>();
 
     public AdminSessionManager(UserStore userStore) {
@@ -48,8 +51,18 @@ public class AdminSessionManager {
     }
 
     public AdminSessionManager(UserStore userStore, long sessionTimeoutMs) {
+        this(userStore, sessionTimeoutMs, System::currentTimeMillis);
+    }
+
+    /** The supplied clock measures time in milliseconds. */
+    public AdminSessionManager(UserStore userStore, long sessionTimeoutMs, LongSupplier clock) {
         this.userStore = userStore;
         this.sessionTimeoutMs = sessionTimeoutMs;
+        this.clock = clock;
+    }
+
+    long cookieMaxAgeSeconds() {
+        return TimeUnit.MILLISECONDS.toSeconds(sessionTimeoutMs);
     }
 
     /** Returns true if login is required (a user roster exists). */
@@ -92,7 +105,7 @@ public class AdminSessionManager {
             return null;
         }
         String token = generateToken();
-        sessions.put(token, new Session(found.username, found.role, System.currentTimeMillis() + sessionTimeoutMs));
+        sessions.put(token, new Session(found.username, found.role, clock.getAsLong() + sessionTimeoutMs));
         return token;
     }
 
@@ -104,39 +117,41 @@ public class AdminSessionManager {
     }
 
     /**
-     * Resolve a session token to its (non-expired) session, or null. Revalidates against the
+     * Resolve a live session and restart its idle timeout, or return null. Revalidates against the
      * CURRENT roster on every resolution (cheap — the roster read is mtime-cached): a user removed
      * from users.json by hand loses their session on the next request instead of riding out the 8h
      * window, and a hand-edited role change takes effect immediately. UI-driven changes already
      * invalidate sessions explicitly; this covers the documented hand-edit path.
      */
     public Session getSession(String token) {
+        return getSession(token, true);
+    }
+
+    /** Background polls still check expiry and the current roster, without extending the session. */
+    Session getSession(String token, boolean renew) {
         if (token == null) {
             return null;
         }
-        Session session = sessions.get(token);
-        if (session == null) {
-            return null;
-        }
-        if (System.currentTimeMillis() > session.expiry) {
-            sessions.remove(token);
-            return null;
-        }
-        UserStore.User current = userStore.findUser(session.username);
-        if (current == null) {
-            sessions.remove(token);
-            return null;
-        }
-        if (!current.role.equals(session.role)) {
-            session = new Session(session.username, current.role, session.expiry);
-            sessions.put(token, session);
-        }
-        return session;
+        // Serialize renewals with logout and revocation so a late request cannot restore a token.
+        return sessions.computeIfPresent(token, (key, session) -> {
+            long now = clock.getAsLong();
+            if (now >= session.expiry) {
+                return null;
+            }
+            UserStore.User current = userStore.findUser(session.username);
+            if (current == null) {
+                return null;
+            }
+            if (!renew && current.role.equals(session.role)) {
+                return session;
+            }
+            return new Session(session.username, current.role, renew ? now + sessionTimeoutMs : session.expiry);
+        });
     }
 
-    /** Check if a session token is valid. */
+    /** Check validity without counting the check as user activity. */
     public boolean isValidSession(String token) {
-        return getSession(token) != null;
+        return getSession(token, false) != null;
     }
 
     /**
@@ -165,13 +180,12 @@ public class AdminSessionManager {
 
     /** Remove expired sessions (called periodically). */
     public void cleanExpired() {
-        long now = System.currentTimeMillis();
-        Iterator<Map.Entry<String, Session>> it = sessions.entrySet().iterator();
-        while (it.hasNext()) {
-            if (now > it.next().getValue().expiry) {
-                it.remove();
+        long now = clock.getAsLong();
+        sessions.forEach((token, session) -> {
+            if (now >= session.expiry) {
+                sessions.remove(token, session); // skip a session renewed since the scan read it
             }
-        }
+        });
     }
 
     private String generateToken() {

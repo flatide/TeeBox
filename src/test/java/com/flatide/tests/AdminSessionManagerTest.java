@@ -11,6 +11,8 @@ import java.io.FileOutputStream;
 import java.io.OutputStreamWriter;
 import java.io.Writer;
 import java.nio.file.Files;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
 
 public class AdminSessionManagerTest {
 
@@ -92,10 +94,48 @@ public class AdminSessionManagerTest {
     @Test
     public void expiredSessionRejected() throws Exception {
         UserStore store = rosterStore("[{\"username\":\"alice\",\"role\":\"user\"}]");
-        AdminSessionManager mgr = new AdminSessionManager(store, 1L); // 1ms timeout
+        AtomicLong now = new AtomicLong();
+        AdminSessionManager mgr = new AdminSessionManager(store, 1000L, now::get);
         String token = mgr.login("alice", "pw");
-        Thread.sleep(10);
+        Assert.assertNotNull(token);
+        now.set(1001L);
         Assert.assertNull(mgr.getSession(token));
         Assert.assertFalse(mgr.isValidSession(token));
+    }
+
+    @Test
+    public void eachUseExtendsOnlyTheActiveSessionByAnotherEightHours() throws Exception {
+        UserStore store = rosterStore("[{\"username\":\"alice\",\"role\":\"user\"}]");
+        long hour = TimeUnit.HOURS.toMillis(1);
+        AtomicLong now = new AtomicLong();
+        AdminSessionManager mgr = new AdminSessionManager(store, 8 * hour, now::get);
+        String active = mgr.login("alice", "pw");
+        String idle = mgr.login("alice", "pw");
+        now.set(7 * hour);
+        Assert.assertNotNull(mgr.getSession(active));
+        Assert.assertTrue(mgr.isValidSession(idle));
+        now.set(8 * hour);
+        mgr.cleanExpired();
+        Assert.assertNull(mgr.getSession(idle));
+        now.set(14 * hour);
+        Assert.assertNotNull(mgr.getSession(active));
+        now.set(22 * hour - 1);
+        Assert.assertTrue(mgr.isValidSession(active));
+        now.incrementAndGet();
+        Assert.assertNull("no renewal at the idle deadline", mgr.getSession(active));
+    }
+
+    @Test
+    public void backgroundChecksDoNotExtendTheDeadlineEvenWhenTheRoleChanges() throws Exception {
+        UserStore store = rosterStore("[{\"username\":\"alice\",\"role\":\"user\"}]");
+        AtomicLong now = new AtomicLong();
+        AdminSessionManager mgr = new AdminSessionManager(store, 1000L, now::get);
+        String token = mgr.login("alice", "pw");
+        now.set(900L);
+        store.setRole("alice", UserStore.ROLE_MONITOR);
+        Assert.assertTrue(mgr.isValidSession(token));
+        now.set(1000L);
+        Assert.assertFalse(mgr.isValidSession(token));
+        Assert.assertNull(mgr.getSession(token));
     }
 }

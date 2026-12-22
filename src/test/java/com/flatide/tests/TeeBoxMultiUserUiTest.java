@@ -14,6 +14,7 @@ import java.io.IOException;
 import java.io.OutputStream;
 import java.io.OutputStreamWriter;
 import java.io.Writer;
+import java.net.HttpCookie;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.net.URLEncoder;
@@ -237,6 +238,8 @@ public class TeeBoxMultiUserUiTest {
             String debugSessionId = debugLocation.substring(debugLocation.lastIndexOf('/') + 1);
             Assert.assertEquals("owner can enter the debug console", 200,
                     get(base, "/admin/debug/" + debugSessionId, alice));
+            Assert.assertNull("debugger polling does not renew the session",
+                    responseCookie(base, debugLocation + "/state", alice, null, 200));
             assertForbidden("another user cannot inspect alice's debug console",
                     get(base, "/admin/debug/" + debugSessionId, bob));
             Assert.assertTrue("owner's Debug list contains their session",
@@ -350,6 +353,43 @@ public class TeeBoxMultiUserUiTest {
 
             // A logged-in user can still read.
             Assert.assertEquals("authed GET script detail", 200, get(base, "/admin/scripts/secret_script", alice));
+        } finally {
+            server.stop();
+        }
+    }
+
+    @Test
+    public void adminSessionCookieRenewsOnlyOnActivity() throws Exception {
+        File dataDir = Files.createTempDirectory("teebox-session-renewal").toFile();
+        writeRoster(dataDir, "[{\"username\":\"alice\",\"role\":\"user\"}]");
+        TeeBoxServer server = startServer(dataDir);
+        String base = "http://127.0.0.1:" + server.getPort();
+        try {
+            String touch = "/admin/session/touch";
+            Assert.assertFalse(getBody(base, "/admin/login", null).contains(touch));
+            Assert.assertNull(responseCookie(base, "/admin", null, null, 302));
+            String issued = responseCookie(base, "/admin/login", null, "user=alice&password=alice-pw", 302);
+            Assert.assertNotNull(issued);
+            HttpCookie session = HttpCookie.parse(issued).get(0);
+            Assert.assertEquals("teebox-session-0", session.getName()); // test server config.port
+            Assert.assertFalse(session.getValue().isEmpty());
+            Assert.assertTrue(session.isHttpOnly());
+            Assert.assertEquals("/admin", session.getPath());
+            Assert.assertEquals(28800L, session.getMaxAge());
+            String cookie = session.getName() + "=" + session.getValue();
+
+            Assert.assertEquals(issued, responseCookie(base, "/admin", cookie, null, 200));
+            Assert.assertTrue(getBody(base, "/admin", cookie).contains(touch));
+            Assert.assertEquals(issued, responseCookie(base, touch, cookie, "", 204));
+            Assert.assertNull(responseCookie(base, "/admin/fragments/nav-counts", cookie, null, 200));
+            Assert.assertNull(responseCookie(base, "/admin/debug?auto=1", cookie, null, 200));
+
+            HttpCookie cleared = HttpCookie.parse(responseCookie(base, "/admin/logout", cookie, "", 302)).get(0);
+            Assert.assertEquals(session.getName(), cleared.getName());
+            Assert.assertEquals(session.getPath(), cleared.getPath());
+            Assert.assertEquals(0L, cleared.getMaxAge());
+            Assert.assertNull(responseCookie(base, touch, cookie, "", 302));
+            Assert.assertNull(responseCookie(base, "/admin/fragments/nav-counts", cookie, null, 302));
         } finally {
             server.stop();
         }
@@ -1079,14 +1119,39 @@ public class TeeBoxMultiUserUiTest {
         TeeBoxServer server = startServer(dataDir);   // no roster: UI fully open
         String base = "http://127.0.0.1:" + server.getPort();
         try {
-            Assert.assertFalse("open mode shows no Users menu",
-                    getBody(base, "/admin", null).contains("href='/admin/users'"));
+            String page = getBody(base, "/admin", null);
+            Assert.assertFalse("open mode shows no Users menu", page.contains("href='/admin/users'"));
+            Assert.assertFalse(page.contains("/admin/session/touch"));
+            Assert.assertNull(responseCookie(base, "/admin", null, null, 200));
             Assert.assertEquals("open mode GET /admin/users is unavailable",
                     409, get(base, "/admin/users", null));
             Assert.assertEquals("open mode POST add is unavailable",
                     409, postForm(base, "/admin/users/add", "username=x&role=admin", null));
         } finally {
             server.stop();
+        }
+    }
+
+    /** Return the raw Set-Cookie header before any redirect. A null form means GET. */
+    private String responseCookie(String base, String path, String cookie, String form, int expected) throws IOException {
+        HttpURLConnection conn = (HttpURLConnection) new URL(base + path).openConnection();
+        try {
+            conn.setInstanceFollowRedirects(false);
+            if (cookie != null) {
+                conn.setRequestProperty("Cookie", cookie);
+            }
+            if (form != null) {
+                conn.setRequestMethod("POST");
+                conn.setDoOutput(true);
+                conn.setRequestProperty("Content-Type", "application/x-www-form-urlencoded");
+                try (OutputStream out = conn.getOutputStream()) {
+                    out.write(form.getBytes("UTF-8"));
+                }
+            }
+            Assert.assertEquals(path, expected, conn.getResponseCode());
+            return conn.getHeaderField("Set-Cookie");
+        } finally {
+            conn.disconnect();
         }
     }
 
