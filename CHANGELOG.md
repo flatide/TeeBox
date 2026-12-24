@@ -2,7 +2,10 @@
 
 All notable changes to TeeBox are documented here.
 
-## Unreleased
+## 1.58.0
+
+**497 Java tests and 82 admin UI script tests passed. Three process group tests require
+`setsid` and were skipped. Packaged with propertee2 0.62.0 at `aa74fe7198d7`.**
 
 - **An imported script can import other scripts** (spec v0.47.0, from the engine). Such a run was
   refused with `Imported module '...' cannot contain import statements`. A run has one instance of
@@ -16,6 +19,8 @@ All notable changes to TeeBox are documented here.
   `FILE_INFO`, `READ_JSON_FILE`, `WRITE_FILE`, `WRITE_JSON_FILE`, `WRITE_LINES`, `APPEND_FILE`,
   `MKDIR` and `DELETE_FILE`; the reference said that the script goes on with an error Result. The
   functions themselves are unchanged.
+- The inlined browser bundle is refreshed from propertee-js (`e08c100`). The editor uses the
+  bundle only to check a script before it is saved.
 
 ## 1.57.0
 
