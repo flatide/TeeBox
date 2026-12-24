@@ -7206,7 +7206,7 @@ class ProperTeeCustomVisitor extends ProperTeeVisitor {
                 return { __schedulerCommand: true, type: 'SLEEP', duration: milliseconds };
             },
             // Spec v0.10.0: genuine-Result constructors + observer. (FAIL/UNWRAP live in
-            // visitFunctionCall so their errors carry the call site's line:col.)
+            // _builtinCall so their errors carry the call site's line:col.)
             'OK': (value) => makeResult("done", true, value === undefined ? {} : value),
             'ERR': (value) => makeResult("error", false, value === undefined ? {} : value),
             'IS_RESULT': (value) => isGenuineResult(value),
@@ -8151,89 +8151,115 @@ class ProperTeeCustomVisitor extends ProperTeeVisitor {
         return {};
     }
 
+    // Resolve and validate every import before the first statement: the entry's, and those of the
+    // modules it imports (spec v0.47.0), depth first in the order they are written. A run has one
+    // instance of a module and version, shared by every source that imports it.
     _loadImports(root) {
         const imports = root.importStmt ? root.importStmt() : [];
         if (!imports || imports.length === 0) return;
-        if (!this.moduleResolver) {
-            throw this.createError('import requires a module resolver', imports[0]);
-        }
-        const seenThisRoot = new Set();
-        const seenAliases = new Set();
-        const pending = [];
-        for (const imp of imports) {
-            const alias = imp.alias.text;
-            if (Object.prototype.hasOwnProperty.call(this.moduleAliases, alias) || seenAliases.has(alias)) {
-                throw this.createError(`Duplicate import alias '${alias}'`, imp);
-            }
-            seenAliases.add(alias);
-            const moduleId = imp.modulePath().getText();
-            let version = null;
-            if (imp.version) {
-                const text = imp.version.text;
-                if (!/^[1-9][0-9]*$/.test(text) || Number(text) > 2147483647) {
-                    throw this.createError('Module version must be a canonical positive integer', imp);
-                }
-                version = Number(text);
-            }
-            const request = { moduleId, version };
-            let source;
-            try {
-                source = typeof this.moduleResolver === 'function'
-                    ? this.moduleResolver(request) : this.moduleResolver.resolve(request);
-            } catch (e) {
-                throw this.createError(e?.message || `Cannot resolve module '${moduleId}'`, imp);
-            }
-            if (!source) throw this.createError(`Module '${moduleId}${version ? '.' + version : ''}' was not found`, imp);
-            if (source && typeof source.then === 'function') {
-                throw this.createError('JavaScript module resolvers must return source synchronously', imp);
-            }
-            const resolvedModuleId = source.moduleId || moduleId;
-            const resolvedVersion = source.version ?? null;
-            if (resolvedModuleId !== moduleId) {
-                throw this.createError(`Resolver returned module '${resolvedModuleId}' for '${moduleId}'`, imp);
-            }
-            if (version !== null && resolvedVersion !== version) {
-                throw this.createError(`Resolver returned version '${resolvedVersion}' for exact module '${moduleId}.${version}'`, imp);
-            }
-            if (resolvedVersion !== null && (!Number.isInteger(resolvedVersion)
-                    || resolvedVersion <= 0 || resolvedVersion > 2147483647)) {
-                throw this.createError(`Resolver returned invalid module version '${resolvedVersion}'`, imp);
-            }
-            if (typeof source.source !== 'string') {
-                throw this.createError(`Resolver returned no source for module '${moduleId}'`, imp);
-            }
-            const identity = resolvedVersion === null ? resolvedModuleId : `${resolvedModuleId}.${resolvedVersion}`;
-            if (seenThisRoot.has(identity)
-                    || Object.prototype.hasOwnProperty.call(this.modulesByIdentity, identity)) {
-                throw this.createError(`Duplicate import of module '${identity}'`, imp);
-            }
-            const sourceId = source.sourceId || identity;
-            const moduleRoot = this._parseModule(String(source.source ?? ''), sourceId, identity);
-            const nested = moduleRoot.importStmt ? moduleRoot.importStmt() : [];
-            if (nested.length > 0) {
-                throw this._sourceError(`Imported module '${identity}' cannot contain import statements`, nested[0], sourceId);
-            }
-            this._rejectModuleIfBlocked(moduleRoot, sourceId);
-            const module = { identity, moduleId: resolvedModuleId, version: resolvedVersion,
-                sourceId, variables: {}, functions: Object.create(null) };
-            for (const statement of moduleRoot.statement()) {
-                if (statement instanceof ProperTeeParser.FuncDefStmtContext) {
-                    const def = statement.functionDef();
-                    module.functions[def.funcName.text] = this._makeFunctionDef(def, module);
-                }
-            }
-            seenThisRoot.add(identity);
-            pending.push({ alias, identity, module });
-        }
+        const load = {
+            resolved: new Map(),   // the host is asked once per request, so a run has one "latest" version
+            modules: Object.assign(Object.create(null), this.modulesByIdentity),
+            path: []               // the modules whose imports are being loaded, outermost first
+        };
+        const aliases = this._importsOf(root, null, load);
         // Commit only after every source resolves, parses, and validates. This also keeps a
         // persistent REPL visitor unchanged when a later import in one snippet is invalid.
-        for (const { alias, identity, module } of pending) {
+        Object.assign(this.moduleAliases, aliases);
+        for (const [identity, module] of Object.entries(load.modules)) {
             this.modulesByIdentity[identity] = module;
-            this.moduleAliases[alias] = module;
             if (this.activeThread && !this.activeThread.inThreadContext) {
                 this.activeThread.moduleSnapshots[identity] = module.variables;
             }
         }
+    }
+
+    // What one source imports, by alias. `importer` is the module it is, or null for the entry.
+    _importsOf(root, importer, load) {
+        const aliases = Object.create(null);
+        const bound = importer ? aliases : Object.assign(Object.create(null), this.moduleAliases);
+        for (const imp of root.importStmt()) {
+            const fail = (message) => this._sourceError(message, imp, importer?.sourceId || this.sourceId);
+            const alias = imp.alias.text;
+            if (bound[alias]) throw fail(`Duplicate import alias '${alias}'`);
+            const source = this._resolveImport(imp, fail, load);
+            const { identity } = source;
+            if (Object.values(bound).some(module => module.identity === identity)) {
+                throw fail(`Duplicate import of module '${identity}'`);
+            }
+            const start = load.path.indexOf(identity);
+            if (start >= 0) {
+                throw fail(`Circular import: ${[...load.path.slice(start), identity].join(' -> ')}`);
+            }
+            const module = load.modules[identity] || this._loadModule(source, load);
+            bound[alias] = aliases[alias] = module;
+        }
+        return aliases;
+    }
+
+    _resolveImport(imp, fail, load) {
+        if (!this.moduleResolver) throw fail('import requires a module resolver');
+        const moduleId = imp.modulePath().getText();
+        let version = null;
+        if (imp.version) {
+            const text = imp.version.text;
+            if (!/^[1-9][0-9]*$/.test(text) || Number(text) > 2147483647) {
+                throw fail('Module version must be a canonical positive integer');
+            }
+            version = Number(text);
+        }
+        const requested = version === null ? moduleId : `${moduleId}.${version}`;
+        if (load.resolved.has(requested)) return load.resolved.get(requested);
+        const request = { moduleId, version };
+        let source;
+        try {
+            source = typeof this.moduleResolver === 'function'
+                ? this.moduleResolver(request) : this.moduleResolver.resolve(request);
+        } catch (e) {
+            throw fail(e?.message || `Cannot resolve module '${moduleId}'`);
+        }
+        if (!source) throw fail(`Module '${requested}' was not found`);
+        if (typeof source.then === 'function') {
+            throw fail('JavaScript module resolvers must return source synchronously');
+        }
+        const resolvedModuleId = source.moduleId || moduleId;
+        const resolvedVersion = source.version ?? null;
+        if (resolvedModuleId !== moduleId) {
+            throw fail(`Resolver returned module '${resolvedModuleId}' for '${moduleId}'`);
+        }
+        if (version !== null && resolvedVersion !== version) {
+            throw fail(`Resolver returned version '${resolvedVersion}' for exact module '${requested}'`);
+        }
+        if (resolvedVersion !== null && (!Number.isInteger(resolvedVersion)
+                || resolvedVersion <= 0 || resolvedVersion > 2147483647)) {
+            throw fail(`Resolver returned invalid module version '${resolvedVersion}'`);
+        }
+        if (typeof source.source !== 'string') {
+            throw fail(`Resolver returned no source for module '${moduleId}'`);
+        }
+        const identity = resolvedVersion === null ? moduleId : `${moduleId}.${resolvedVersion}`;
+        const resolved = { identity, moduleId, version: resolvedVersion,
+            sourceId: source.sourceId || identity, text: source.source };
+        load.resolved.set(requested, resolved);
+        return resolved;
+    }
+
+    _loadModule({ identity, moduleId, version, sourceId, text }, load) {
+        const root = this._parseModule(text, sourceId, identity);
+        this._rejectModuleIfBlocked(root, sourceId);
+        const module = { identity, moduleId, version, sourceId, variables: {},
+            functions: Object.create(null), aliases: null };
+        for (const statement of root.statement()) {
+            if (statement instanceof ProperTeeParser.FuncDefStmtContext) {
+                const def = statement.functionDef();
+                module.functions[def.funcName.text] = this._makeFunctionDef(def, module);
+            }
+        }
+        load.path.push(identity);
+        module.aliases = this._importsOf(root, module, load);
+        load.path.pop();
+        load.modules[identity] = module;
+        return module;
     }
 
     _parseModule(source, sourceId, identity) {
@@ -8890,15 +8916,17 @@ class ProperTeeCustomVisitor extends ProperTeeVisitor {
             }
         }
 
-        // Evaluate arguments now (during setup phase)
+        // Evaluate and copy the arguments now (during setup phase): the setup may change a value it
+        // gave to a thread before it gives it to the next one
         const args = [];
         if (funcCallCtx.expression()) {
             for (const exprCtx of funcCallCtx.expression()) {
-                args.push(yield* this.visit(exprCtx));
+                args.push(this.deepCopy(yield* this.visit(exprCtx)));
             }
         }
 
-        spawns.push({ funcName, module, args, resultKey: keyName, ctx: funcCallCtx });
+        // `caller` is where the statement stands, `module` where its function is
+        spawns.push({ funcName, module, caller: this._getCurrentModule(), args, resultKey: keyName, ctx: funcCallCtx });
         return null;
     }
 
@@ -9564,7 +9592,13 @@ class ProperTeeCustomVisitor extends ProperTeeVisitor {
         if (functionMap[funcName]) {
             return yield* this._callUserFunction(funcName, args, ctx, this._getCurrentModule());
         }
+        return yield* this._builtinCall(funcName, args, ctx);
+    }
 
+    // A built-in or host function, with its arguments evaluated — called, or a thread's own function.
+    // Its error carries the position of the call (spec v0.37.0), and so does a host function's
+    // exception, so the script's `onerror` sees it.
+    *_builtinCall(funcName, args, ctx) {
         // FAIL/UNWRAP (spec v0.10.0) are dispatched here — not via the builtin table —
         // so their errors carry the call site's line:col (interpreter-level builtins,
         // like the reference runtime's PRINT/SLEEP dispatch).
@@ -9591,7 +9625,44 @@ class ProperTeeCustomVisitor extends ProperTeeVisitor {
             if (typeof args[0] !== 'number') throw this.createError('SLEEP() requires a number argument', ctx);
             if (args[0] < 0) throw this.createError('SLEEP() duration cannot be negative', ctx);
         }
-        return yield* this._builtinCall(funcName, args, ctx);
+
+        if (hasOwnKey(this.functions, funcName)) {
+            let result;
+            try {
+                result = this.functions[funcName](...args);
+            } catch (e) {
+                if (e instanceof AsyncPendingError) throw e;
+                throw this._atCall(e, ctx);
+            }
+
+            // SLEEP returns a scheduler command
+            if (result && result.__schedulerCommand) {
+                yield result; // Yield the command to the scheduler
+                return {};
+            }
+
+            return result;
+        }
+
+        throw this.createError(`Unknown function '${funcName}'`, ctx);
+    }
+
+    // The worker whose function is a built-in or a host function. It makes the call as a statement
+    // would, waiting for an asynchronous one, so what fails in it — an unknown name too — is the
+    // worker's error, as in the reference runtime.
+    *_builtinThread(spawn) {
+        for (;;) {
+            try {
+                const result = yield* this._builtinCall(spawn.funcName, spawn.args, spawn.ctx);
+                // The function's end is a stop point: `thread a: STOP_THREAD("a", "self")` ends stopped.
+                const stop = this._scheduler?.takeStop(this.activeThread);
+                if (stop) throw stop;
+                return result;
+            } catch (e) {
+                if (!(e instanceof AsyncPendingError)) throw e;
+                yield { __schedulerCommand: true, type: 'AWAIT_ASYNC' };
+            }
+        }
     }
 
     // STOP_THREAD / KILL_THREAD (spec v0.39.0, v0.40.0): end threads of the block the caller belongs
@@ -9637,36 +9708,10 @@ class ProperTeeCustomVisitor extends ProperTeeVisitor {
         return {};
     }
 
-    // A built-in or host function, with its arguments evaluated. Its error carries the position of
-    // the call (spec v0.37.0), and so does a host function's exception, so the script's `onerror`
-    // sees it.
-    *_builtinCall(funcName, args, ctx) {
-        if (this.functions[funcName]) {
-            let result;
-            try {
-                result = this.functions[funcName](...args);
-            } catch (e) {
-                if (e instanceof AsyncPendingError) throw e;
-                throw this._atCall(e, ctx);
-            }
-
-            // SLEEP returns a scheduler command
-            if (result && result.__schedulerCommand) {
-                yield result; // Yield the command to the scheduler
-                return {};
-            }
-
-            return result;
-        }
-
-        throw this.createError(`Unknown function '${funcName}'`, ctx);
-    }
-
     _resolveModuleAlias(alias, ctx) {
-        if (this._getCurrentModule()) {
-            throw this.createError('Imported modules cannot call entry import aliases', ctx);
-        }
-        const module = this.moduleAliases[alias];
+        // A source sees its own aliases only: a module the module's, the entry its own.
+        const current = this._getCurrentModule();
+        const module = (current ? current.aliases : this.moduleAliases)[alias];
         if (!module) throw this.createError(`Unknown module alias '${alias}'`, ctx);
         return module;
     }
@@ -9863,19 +9908,21 @@ class ProperTeeCustomVisitor extends ProperTeeVisitor {
             const spawn = spawns[i];
             resultKeyNames.push(spawn.resultKey);
 
-            if (this.ignoredFunctions.has(spawn.funcName)) {
-                // Spec v0.13.0: a blocked function reached via a thread spawn fails THAT worker
-                // only — a generator that throws on its first slice rides the scheduler's normal
-                // worker-error path ([THREAD ERROR] + error Result, run continues). Previously
-                // this threw here, failing the whole run during spawn processing.
-                const blocked = this.createError(`'${spawn.funcName}' is not available in this environment`, spawn.ctx);
+            // A call the worker cannot make — a blocked function (spec v0.13.0), too many arguments —
+            // fails THAT worker only: a generator that throws on its first slice rides the
+            // scheduler's normal worker-error path ([THREAD ERROR] + error Result, run continues).
+            const failing = (message) => {
+                const error = this._sourceError(message, spawn.ctx, spawn.caller?.sourceId || this.sourceId);
                 specs.push({
-                    name: `blocked-${spawn.funcName}-${i}`,
+                    name: `failing-${spawn.funcName}-${i}`,
                     functionName: spawn.funcName,
-                    generator: (function*() { throw blocked; })(),
+                    generator: (function*() { throw error; })(),
                     localScope: null,
                     module: spawn.module
                 });
+            };
+            if (this.ignoredFunctions.has(spawn.funcName)) {
+                failing(`'${spawn.funcName}' is not available in this environment`);
                 continue;
             }
 
@@ -9884,18 +9931,15 @@ class ProperTeeCustomVisitor extends ProperTeeVisitor {
                 const funcDef = spawnFunctionMap[spawn.funcName];
                 const params = funcDef.params;
 
-                // Argument count validation
                 if (spawn.args.length > params.length) {
-                    throw this.createError(
-                        `Function '${spawn.funcName}' expects ${params.length} argument(s), but ${spawn.args.length} were provided`,
-                        spawn.ctx
-                    );
+                    failing(`Function '${spawn.funcName}' expects ${params.length} argument(s), but ${spawn.args.length} were provided`);
+                    continue;
                 }
 
                 // Create local scope for the thread
                 const localScope = {};
                 for (let j = 0; j < params.length; j++) {
-                    localScope[params[j]] = j < spawn.args.length ? this.deepCopy(spawn.args[j]) : {};
+                    localScope[params[j]] = j < spawn.args.length ? spawn.args[j] : {};
                 }
 
                 // Create a generator for this thread's execution
@@ -9908,73 +9952,14 @@ class ProperTeeCustomVisitor extends ProperTeeVisitor {
                     localScope: localScope,
                     module: spawn.module
                 });
-            } else if (spawn.funcName === 'STOP_THREAD' || spawn.funcName === 'KILL_THREAD') {
-                // An interpreter-dispatched name as the thread's function, as in the reference
-                // runtime: `thread a: STOP_THREAD("a", "self")` stops itself and ends stopped.
-                const self = this;
-                const funcName = spawn.funcName;
-                const capturedArgs = spawn.args;
-                const spawnCtx = spawn.ctx;
-                specs.push({
-                    name: `builtin-${funcName}-${i}`,
-                    functionName: funcName,
-                    generator: (function*() {
-                        self._stopThreadCall(funcName, capturedArgs, spawnCtx);
-                        const stop = self._scheduler?.takeStop(self.activeThread);   // the function's end
-                        if (stop) throw stop;
-                        return {};
-                    })(),
-                    localScope: null,
-                    module: spawn.module
-                });
-            } else if (spawn.funcName === 'PROGRESS') {
-                // `thread a: PROGRESS(value)` (spec v0.45.0): the thread gives its own progress and
-                // ends. Interpreter-dispatched, so it is not in the built-in table below.
-                const self = this;
-                const capturedArgs = spawn.args;
-                const spawnCtx = spawn.ctx;
-                specs.push({
-                    name: `builtin-PROGRESS-${i}`,
-                    functionName: 'PROGRESS',
-                    generator: (function*() { return self._progressCall(capturedArgs, spawnCtx); })(),
-                    localScope: null,
-                    module: spawn.module
-                });
-            } else if (this.functions[spawn.funcName]) {
-                // Built-in function: wrap in a trivial generator. SLEEP's scheduler command is
-                // yielded as at a call (spec v0.36.0): `thread t: SLEEP(300)` returned the command
-                // object without sleeping, and its argument errors carry the spawn's position.
-                const builtInFunc = this.functions[spawn.funcName];
-                const capturedArgs = spawn.args;
-                const self = this;
-                const funcName = spawn.funcName;
-                const spawnCtx = spawn.ctx;
+            } else {
                 specs.push({
                     name: `builtin-${spawn.funcName}-${i}`,
                     functionName: spawn.funcName,
-                    generator: (function*() {
-                        if (funcName === 'SLEEP') {
-                            if (typeof capturedArgs[0] !== 'number') throw self.createError('SLEEP() requires a number argument', spawnCtx);
-                            if (capturedArgs[0] < 0) throw self.createError('SLEEP() duration cannot be negative', spawnCtx);
-                        }
-                        let result;
-                        try {
-                            result = builtInFunc(...capturedArgs);
-                        } catch (e) {
-                            if (e instanceof AsyncPendingError) throw e;
-                            throw self._atCall(e, spawnCtx);   // at the spawn (spec v0.37.0)
-                        }
-                        if (result && result.__schedulerCommand) {
-                            yield result;
-                            return {};
-                        }
-                        return result;
-                    })(),
+                    generator: this._builtinThread(spawn),
                     localScope: null,
-                    module: spawn.module
+                    module: spawn.caller   // its errors are placed at the call
                 });
-            } else {
-                throw this.createError(`Unknown function '${spawn.funcName}'`, spawn.ctx);
             }
         }
 

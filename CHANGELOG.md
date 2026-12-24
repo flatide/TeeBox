@@ -4,6 +4,13 @@ All notable changes to TeeBox are documented here.
 
 ## Unreleased
 
+- **An imported script can import other scripts** (spec v0.47.0, from the engine). Such a run was
+  refused with `Imported module '...' cannot contain import statements`. A run has one instance of
+  each script version, whoever imports it, so what the entry sets with `config::init(...)` is seen
+  by every script that imports `config`. Scripts that import each other in a circle are refused
+  before the first statement, and the error shows the way round. A run's `imports[]` lists every
+  version it used, directly or through another script, once each. The debugger steps into them and
+  shows each one's own source.
 - **The editor's function reference says which values stop the script.** A path or a text that is
   not a string stops it with a runtime error in `SHELL_CTX`, `JSON_PARSE`, `FILE_EXISTS`,
   `FILE_INFO`, `READ_JSON_FILE`, `WRITE_FILE`, `WRITE_JSON_FILE`, `WRITE_LINES`, `APPEND_FILE`,

@@ -10,6 +10,7 @@ import java.io.File;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 
@@ -61,20 +62,86 @@ public class TeeBoxImportTest {
         }
     }
 
+    /** Spec v0.47.0: an imported script imports others; a run lists each version it used once. */
+    @Test public void nestedImportsRunAndAreReportedOnceEach() throws Exception {
+        ScriptRegistry registry = new ScriptRegistry(temp.newFolder("nested"));
+        registry.registerVersion("util.config", "1", "function get() do return \"old\" end\n",
+                "", Collections.<String>emptyList(), false);
+        registry.registerVersion("util.config", "2", "" +
+                "function init(v) do ::v = v end\nfunction get() do return ::v end\n",
+                "", Collections.<String>emptyList(), true);
+        registry.registerVersion("report", "1", "" +
+                "import util.config.2 as config\nimport util.config.1 as old\n" +
+                "function make() do return config::get() + \", \" + old::get() end\n",
+                "", Collections.<String>emptyList(), true);
+
+        List<String> stdout = new ArrayList<String>();
+        List<ResolvedModuleInfo> resolved = new ArrayList<ResolvedModuleInfo>();
+        ScriptExecutor.ExecutionResult result = run(registry, "" +
+                "import report as r\nimport util.config as c\nc::init(\"new\")\nPRINT(r::make())\n", stdout, resolved);
+
+        Assert.assertTrue(result.errorMessage, result.success);
+        Assert.assertEquals(Collections.singletonList("new, old"), stdout);
+        List<String> imports = new ArrayList<String>();
+        for (ResolvedModuleInfo module : resolved) imports.add(module.scriptId + "@" + module.version);
+        Assert.assertEquals(Arrays.asList("report@1", "util.config@2", "util.config@1"), imports);
+
+        // a circle is refused before the script starts, in the script that closes it
+        registry.registerVersion("util.config", "3", "\nimport report as r\n",
+                "", Collections.<String>emptyList(), true);
+        registry.registerVersion("report", "2", "import util.config as config\n",
+                "", Collections.<String>emptyList(), true);
+        stdout.clear();
+        result = run(registry, "import report as r\nPRINT(\"must not run\")\n", stdout, resolved);
+        Assert.assertFalse(result.success);
+        Assert.assertEquals("Runtime Error at util.config@3 line 2:1: "
+                + "Circular import: report.2 -> util.config.3 -> report.2", result.errorMessage);
+        Assert.assertTrue(stdout.isEmpty());
+    }
+
+    /** The debugger runs unsaved edits: the circle an edit closes is refused, though the stored text has none. */
+    @Test public void aCircleThroughTheTextBeingRunIsRefused() throws Exception {
+        ScriptRegistry registry = new ScriptRegistry(temp.newFolder("edited"));
+        registry.registerVersion("entry", "1", "function name() do return \"stored\" end\n",
+                "", Collections.<String>emptyList(), true);
+        registry.registerVersion("util.fmt", "1", "import entry as e\nfunction title() do return e::name() end\n",
+                "", Collections.<String>emptyList(), true);
+
+        List<String> stdout = new ArrayList<String>();
+        ScriptExecutor.ExecutionResult result = run(registry,
+                "import util.fmt as fmt\nfunction name() do return \"edited\" end\nPRINT(fmt::title())\n",
+                stdout, new ArrayList<ResolvedModuleInfo>());
+        Assert.assertFalse(result.success);
+        Assert.assertEquals("Runtime Error at entry@1 line 1:1: "
+                + "Circular import: util.fmt.1 -> entry.1 -> util.fmt.1", result.errorMessage);
+        Assert.assertTrue(stdout.isEmpty());
+    }
+
     @Test public void executorRunsRegistryModuleAndReportsPinnedIdentity() throws Exception {
         File data = temp.newFolder("execute");
         ScriptRegistry registry = new ScriptRegistry(data);
         registry.registerVersion("util.answer", "1", "" +
                 "function get() do return 42 end\n", "", Collections.<String>emptyList(), true);
-        File entry = temp.newFile("entry.tee");
-        Files.writeString(entry.toPath(), "import util.answer as answer\nPRINT(answer::get())\n",
-                StandardCharsets.UTF_8);
+        List<String> stdout = new ArrayList<String>();
+        List<ResolvedModuleInfo> resolved = new ArrayList<ResolvedModuleInfo>();
+        ScriptExecutor.ExecutionResult result = run(registry,
+                "import util.answer as answer\nPRINT(answer::get())\n", stdout, resolved);
 
-        final List<String> stdout = new ArrayList<String>();
-        final List<ResolvedModuleInfo> resolved = new ArrayList<ResolvedModuleInfo>();
+        Assert.assertTrue(result.errorMessage, result.success);
+        Assert.assertEquals(Collections.singletonList("42"), stdout);
+        Assert.assertEquals(1, resolved.size());
+        Assert.assertEquals("util.answer", resolved.get(0).scriptId);
+        Assert.assertEquals("1", resolved.get(0).version);
+        Assert.assertNotNull(resolved.get(0).sha256);
+    }
+
+    private ScriptExecutor.ExecutionResult run(ScriptRegistry registry, String source, final List<String> stdout,
+                                               final List<ResolvedModuleInfo> resolved) throws Exception {
+        File entry = temp.newFile();
+        Files.writeString(entry.toPath(), source, StandardCharsets.UTF_8);
         ScriptExecutor executor = new ScriptExecutor(
                 new com.flatide.propertee2.platform.DefaultPlatformProvider(), null, registry);
-        ScriptExecutor.ExecutionResult result = executor.execute(entry, Collections.<String, Object>emptyMap(),
+        return executor.execute(entry, Collections.<String, Object>emptyMap(),
                 1000, "error", "run-1", "entry", "1",
                 new com.flatide.propertee2.task.UnsupportedTaskRunner(), new ScriptExecutor.Callbacks() {
                     @Override public void onStdout(String line) { stdout.add(line); }
@@ -85,12 +152,5 @@ public class TeeBoxImportTest {
                     @Override public void onThreadError(com.flatide.propertee2.scheduler.ThreadContext thread) { }
                     @Override public void onModuleResolved(ResolvedModuleInfo module) { resolved.add(module); }
                 });
-
-        Assert.assertTrue(result.errorMessage, result.success);
-        Assert.assertEquals(Collections.singletonList("42"), stdout);
-        Assert.assertEquals(1, resolved.size());
-        Assert.assertEquals("util.answer", resolved.get(0).scriptId);
-        Assert.assertEquals("1", resolved.get(0).version);
-        Assert.assertNotNull(resolved.get(0).sha256);
     }
 }

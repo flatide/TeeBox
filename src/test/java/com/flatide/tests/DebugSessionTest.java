@@ -52,6 +52,45 @@ public class DebugSessionTest {
         "b = a + 1\n" +
         "PRINT(b)\n";
 
+    /** Spec v0.47.0: a script an imported script imports is debugged in its own source too. */
+    @Test
+    public void stepIntoAScriptThatAnImportedScriptImports() throws Exception {
+        TestServer testServer = createServer(null);
+        try {
+            TeeBoxClient client = new TeeBoxClient(testServer.baseUrl, null);
+            String inner = "function twice(n) do\n    return n * 2\nend\n";
+            String outer = "import lib.inner as inner\nfunction run(n) do\n    return inner::twice(n)\nend\n";
+            client.registerScript("lib.inner", "1", inner, "", Arrays.asList("test"), true);
+            client.registerScript("lib.outer", "1", outer, "", Arrays.asList("test"), true);
+            client.registerScript("debug_nested", "1", "import lib.outer as outer\nanswer = outer::run(21)\n",
+                "", Arrays.asList("test"), true);
+            String sourceRunId = (String) client.submitRun("debug_nested", null,
+                new LinkedHashMap<String, Object>()).get("runId");
+            waitForRunStatus(client, sourceRunId, "COMPLETED", 10000L);
+
+            Map<String, Object> session = postJson(
+                testServer.baseUrl + "/api/admin/runs/" + sourceRunId + "/debug", "{}", 201);
+            String sessionId = String.valueOf(session.get("sessionId"));
+            waitForPausedAtSource(testServer, sessionId, "debug_nested@1", 2, 10000L);
+            command(testServer, sessionId, "stepIn", null, 200);
+            waitForPausedAtSource(testServer, sessionId, "lib.outer@1", 3, 10000L);
+            command(testServer, sessionId, "stepIn", null, 200);
+            Map<String, Object> paused =
+                waitForPausedAtSource(testServer, sessionId, "lib.inner@1", 2, 10000L);
+            @SuppressWarnings("unchecked")
+            Map<String, Object> frame = (Map<String, Object>) paused.get("paused");
+            Assert.assertEquals(inner, frame.get("sourceCode"));
+            @SuppressWarnings("unchecked")
+            List<Map<String, Object>> stack = (List<Map<String, Object>>) frame.get("callStack");
+            Assert.assertEquals(2, stack.size());
+            Assert.assertEquals("debug_nested@1", stack.get(0).get("sourceId"));   // outermost first
+            Assert.assertEquals("lib.outer@1", stack.get(1).get("sourceId"));
+            command(testServer, sessionId, "continue", null, 200);
+        } finally {
+            testServer.close();
+        }
+    }
+
     @Test
     public void stepIntoImportedFunctionPublishesTheModuleSourceAndScope() throws Exception {
         TestServer testServer = createServer(null);

@@ -33,7 +33,8 @@ TeeBox is the ProperTee execution service module. It exposes an HTTP admin UI an
   [Worker setup](docs/OPERATIONS-GUIDE.md#running-shell-on-another-host)
 - persisted per-run/per-task records with in-memory indexes, archive, and purge support
 - ProperTee `import`: module ids map directly to registered `scriptId`s; active or exact numeric
-  versions are pinned with their SHA-256 in each run's `imports` metadata
+  versions are pinned with their SHA-256 in each run's `imports` metadata; an imported script can
+  import others
 - canonical positive-integer script versions with server-side auto-numbering and a persistent
   high-water mark (nonnumeric labels such as `v1` are rejected)
 

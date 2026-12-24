@@ -210,10 +210,12 @@ Publisher API로 스크립트 등록 -> Client API로 run 제출 -> TeeBox가 �
 
 `import util.file as file`은 `util.file`을 TeeBox `scriptId`로 해석하고 Entry 실행 전에
 active 숫자 버전을 고정합니다. `import util.file.2 as file`은 정확히 `"2"` 버전을 고정합니다.
-Import된 스크립트는 root 함수만 노출하며 top-level statement는 실행하지 않고, 전역은 비공개이며,
-다시 import를 포함할 수 없습니다. Run 상태·요약·결과 응답의 `imports[]`에는 실제 사용한
-`scriptId`, `version`, 소스 `sha256`이 기록되므로 active 버전이 바뀐 뒤에도 의존성 snapshot을
-감사할 수 있습니다.
+Import된 스크립트는 root 함수만 노출하며 top-level statement는 실행하지 않고, 전역은 비공개입니다.
+Import된 스크립트도 다른 스크립트를 import할 수 있습니다(스펙 v0.47.0). 각 스크립트 버전은 한 run에
+하나뿐이라 import하는 모든 스크립트가 함께 쓰며, 서로 순환해서 import하는 스크립트는 run의 첫
+statement 전에 거부됩니다. Run 상태·요약·결과 응답의 `imports[]`에는 직접이든 다른 스크립트를
+거치든 run이 import한 모든 스크립트의 `scriptId`, `version`, 소스 `sha256`이 한 번씩 기록되므로 active
+버전이 바뀐 뒤에도 의존성 snapshot을 감사할 수 있습니다.
 
 기존 비숫자 버전은 자동 migration하지 않습니다. 업그레이드 전에 버전 디렉터리·파일과
 `script.json` 참조를 정규형 양의 정수로 수동 변경해야 합니다. 신규 등록·활성화·편집·삭제·실행

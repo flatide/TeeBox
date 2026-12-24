@@ -216,9 +216,12 @@ Recommended operational patterns:
 `import util.file as file` resolves `util.file` as the TeeBox `scriptId` and pins its active
 numeric version before the entry script starts. `import util.file.2 as file` pins exact version
 `"2"`. Imported scripts expose root-level functions only: their top-level statements do not run,
-their globals are private, and an imported script cannot itself contain imports. Each run status,
-summary, and result response records the exact imported `scriptId`, `version`, and source `sha256`
-under `imports[]`, so the dependency snapshot remains auditable after an active version changes.
+and their globals are private. An imported script can import others (spec v0.47.0). A run has one
+instance of each script version, shared by every script that imports it, and scripts that import each
+other in a circle are refused before the run's first statement. Each run status, summary, and result
+response records the exact `scriptId`, `version`, and source `sha256` of every script the run
+imported, directly or through another, once each under `imports[]`, so the dependency snapshot remains
+auditable after an active version changes.
 
 Existing nonnumeric versions are not migrated automatically. Migrate their directory/file and
 `script.json` references to canonical positive integers before upgrading; new registration,

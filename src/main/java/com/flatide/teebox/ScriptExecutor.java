@@ -181,7 +181,7 @@ public class ScriptExecutor {
                             if (importCallbacks != null) {
                                 importCallbacks.onModuleSourceResolved(sourceId, source);
                             }
-                        }));
+                        }, scriptId + "@" + version, scriptText));
             }
             // Reserved `_SYS`: TeeBox system variables for the run, exposed as a global object so a
             // script can read its own run id (e.g. _SYS.runId, or ::_SYS.runId inside a function).
