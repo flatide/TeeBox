@@ -20,6 +20,7 @@ import java.net.URL;
 import java.net.URLEncoder;
 import java.nio.file.Files;
 import java.util.List;
+import java.util.regex.Pattern;
 
 /**
  * Integration coverage for multi-user admin-UI authentication + per-script ownership.
@@ -496,9 +497,15 @@ public class TeeBoxMultiUserUiTest {
                     "start is not an integer of 1 or more, or count is not an integer of 0 or more (spec v0.34.0).'"));
             // Spec v0.35.0 (engine 0.44.0): JSON_PARSE refuses numbers too large to represent.
             Assert.assertTrue("JSON_PARSE panel entry at spec v0.35.0", html.contains(
-                    "or holds a number too large to represent such as 1e999 (spec v0.35.0). Does NOT stop the script.'"));
+                    "or holds a number too large to represent such as 1e999 (spec v0.35.0); that does NOT stop the script.'"));
             Assert.assertTrue("READ_JSON_FILE panel entry at spec v0.35.0", html.contains(
-                    "or it holds a number too large to represent such as 1e999 (spec v0.35.0). Does NOT stop the script.'"));
+                    "or it holds a number too large to represent such as 1e999 (spec v0.35.0); that does NOT stop the script.'"));
+            // A path or a text that is not a string stops the script in these.
+            for (String name : List.of("SHELL_CTX", "JSON_PARSE", "FILE_EXISTS", "FILE_INFO", "READ_JSON_FILE", "WRITE_FILE",
+                    "WRITE_JSON_FILE", "WRITE_LINES", "APPEND_FILE", "MKDIR", "DELETE_FILE")) {
+                Assert.assertTrue(name + " panel entry says what stops the script", Pattern.compile(
+                        "name: '" + name + "',.* fails: 'Runtime error if ").matcher(html).find());
+            }
             // Each sample's output is shown under it as TeeBox prints it (the engine's own messages,
             // not the playground's), marked when it varies per run or depends on the server.
             Assert.assertTrue("sample outputs rendered in the panel", html.contains("pt-fn-output"));

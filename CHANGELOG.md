@@ -2,6 +2,14 @@
 
 All notable changes to TeeBox are documented here.
 
+## Unreleased
+
+- **The editor's function reference says which values stop the script.** A path or a text that is
+  not a string stops it with a runtime error in `SHELL_CTX`, `JSON_PARSE`, `FILE_EXISTS`,
+  `FILE_INFO`, `READ_JSON_FILE`, `WRITE_FILE`, `WRITE_JSON_FILE`, `WRITE_LINES`, `APPEND_FILE`,
+  `MKDIR` and `DELETE_FILE`; the reference said that the script goes on with an error Result. The
+  functions themselves are unchanged.
+
 ## 1.57.0
 
 **494 Java tests and 82 admin UI script tests passed. Three process group tests require
