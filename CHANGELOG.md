@@ -4,6 +4,16 @@ All notable changes to TeeBox are documented here.
 
 ## Unreleased
 
+- **Behavior change: a loop goes over a copy of its array or object, made when it starts** (spec
+  v0.48.0, from the engine). A script whose loop changed something inside an element still to come,
+  as `orders.2.state = "done"` in `loop order in orders do`, saw the change in `order` later. `order`
+  now shows each element as it was at the start. `orders` itself is changed at once, as before, and
+  keeps the change after the loop; `loop i, order in orders do` reads the current element with
+  `orders.$i`. For a large array the copy takes as much memory as assigning it to another variable.
+- **A thread's value in the result of a `multi` is its own** (from the engine). When two threads
+  returned the same global, changing the value of one changed the other's too.
+- The inlined browser bundle is refreshed from propertee-js (`7b7f1e0`). The editor uses the
+  bundle only to check a script before it is saved.
 - **The script editor knows `SHELL_HOST`.** It is highlighted as a function, and the function
   reference has an entry for it under TeeBox Host. It worked in scripts since 1.52.0; the editor did
   not show it. A test now compares the editor's two lists with the functions a run can call.
