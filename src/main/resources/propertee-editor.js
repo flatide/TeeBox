@@ -8,7 +8,7 @@
  * entry's output is what its sample prints on TeeBox: it differs from the playground's for ENV
  * (mocked there) and FAIL (a JS runtime message), and outputNote marks one that varies or depends on
  * the server.
- * TeeBox-only host builtins (STREAM_FILE/THUMBNAIL) are kept on separate, clearly-marked
+ * TeeBox-only host builtins (SHELL_HOST/STREAM_FILE/THUMBNAIL) are kept on separate, clearly-marked
  * lines/categories so the verbatim parts stay diffable.
  * Only the wiring is new: it progressively upgrades any <textarea data-pt-editor> into a highlighted
  * editor (transparent textarea over a <pre> syntax overlay + line gutter), works for multiple editors
@@ -28,7 +28,7 @@
         var builtins = 'PRINT|PRINTF|FORMAT|TEXT|ALIGN_LEFT|ALIGN_RIGHT|ALIGN_CENTER|SUM|MAX|MIN|ABS|FLOOR|CEIL|ROUND|TRUNC|LEN|TO_NUMBER|TO_STRING|TYPE_OF|SLEEP|PUSH|POP|CONCAT|SLICE|CHARS|SPLIT|WORDS|JOIN|SUBSTRING|UPPERCASE|LOWERCASE|TRIM|CONTAINS|STARTS_WITH|ENDS_WITH|FIND|FIND_FIRST|FIND_LAST|MATCHES|REGEX_FIND|REGEX_FIND_ALL|REPLACE|HAS_KEY|GET|KEYS|VALUES|ENTRIES|MERGE|REMOVE_KEY|SORT|SORT_DESC|SORT_BY|SORT_BY_DESC|REVERSE|RANDOM|MILTIME|DATE|TIME|STOP_THREAD|KILL_THREAD|PROGRESS|JSON_PARSE|JSON_FORMAT|ENV|FILE_EXISTS|FILE_INFO|READ_FILE|READ_LINES|FILE_LINES|READ_JSON_FILE|WRITE_JSON_FILE|WRITE_FILE|WRITE_LINES|APPEND_FILE|MKDIR|LIST_DIR|LIST_DIR_NAMES|DELETE_FILE|HTTP_GET|HTTP_POST|HTTP|SHELL|SHELL_CTX|FAIL|UNWRAP|OK|ERR|IS_RESULT';
         // TeeBox host builtins (registered by ScriptExecutor) — NOT part of the playground list above;
         // keep them on this separate line so the verbatim line stays diffable against the playground.
-        builtins += '|STREAM_FILE|THUMBNAIL';
+        builtins += '|SHELL_HOST|STREAM_FILE|THUMBNAIL';
         var keywords = 'if|then|elseif|else|end|loop|in|do|infinite|limit|break|continue|return|debug|function|thread|multi|monitor|onerror|onstop|otherwise|and|or|not';
         var pattern = new RegExp(
             '(\\/\\*[\\s\\S]*?\\*\\/)'                         // block comments
@@ -189,6 +189,7 @@
         // TeeBox-only host builtins (registered by ScriptExecutor; not part of the ProperTee language,
         // so this category does not exist in the playground catalog above).
         { cat: 'TeeBox Host', fns: [
+            { name: 'SHELL_HOST', sig: 'SHELL_HOST(host, [options])', desc: 'Make SHELL run its command on another Unix host, where a TeeBox shell worker runs: SHELL(cmd, SHELL_HOST("node1")). host is one of the names in propertee.teebox.shellHosts (none by default). options = {cwd, env, timeout}: cwd is an absolute path on that host, env an object of environment variables, timeout in milliseconds — a command that runs longer is not stopped, only marked as over its time in the task list.', returns: 'An options object to pass to SHELL (not a Result).', fails: 'Runtime error (stops the script) if host is not a valid host name, options is not an object, cwd is not an absolute path, env is not an object, timeout is not a number, or options has any other key. A host that is not configured, or one whose worker does not answer, makes the SHELL call return .ok=false.', sample: 'res = SHELL("hostname", SHELL_HOST("node1"))\nPRINT(res.ok, res.value)', output: 'true node1', outputNote: 'example' },
             { name: 'STREAM_FILE', sig: 'STREAM_FILE(path, [contentType])', desc: 'Return a large file as the run result without loading it into memory: yields a small stream descriptor; clients fetch the bytes via GET .../runs/{id}/result-stream. Use as the script\'s return value.', returns: 'A raw stream descriptor object (not a Result) carrying {contentType, size}.', fails: 'Runtime error (stops the script) if the path is not an existing file inside the allowed stream roots (propertee.teebox.streamRoots, default = the TeeBox data dir).', sample: 'return STREAM_FILE("/data/report.pdf", "application/pdf")', output: '{"stream": true, "contentType": "application/pdf", "size": 2048}', outputNote: 'example' },
             { name: 'THUMBNAIL', sig: 'THUMBNAIL(srcPath, destPath, maxWidth, [maxHeight])', desc: 'Scale an image (anything ImageIO reads) to fit the bounds, preserving aspect ratio (never upscales), and write a PNG. Runs off the cooperative baton, so it never stalls concurrent multi workers.', returns: RESULT_NOTE + ' .value = {path, width, height}.', fails: 'Returns .ok=false for a missing/unreadable image, bad arguments, or a path outside the allowed stream roots (same policy as STREAM_FILE).', sample: 'res = THUMBNAIL("/data/in.png", "/data/thumb.png", 320)\nPRINT(res.ok, res.value.width)', output: 'true 320', outputNote: 'example' },
         ]},

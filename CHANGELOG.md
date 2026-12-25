@@ -2,6 +2,12 @@
 
 All notable changes to TeeBox are documented here.
 
+## Unreleased
+
+- **The script editor knows `SHELL_HOST`.** It is highlighted as a function, and the function
+  reference has an entry for it under TeeBox Host. It worked in scripts since 1.52.0; the editor did
+  not show it. A test now compares the editor's two lists with the functions a run can call.
+
 ## 1.58.0
 
 **497 Java tests and 82 admin UI script tests passed. Three process group tests require

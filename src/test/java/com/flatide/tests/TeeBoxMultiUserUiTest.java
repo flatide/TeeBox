@@ -20,6 +20,8 @@ import java.net.URL;
 import java.net.URLEncoder;
 import java.nio.file.Files;
 import java.util.List;
+import java.util.TreeSet;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
@@ -418,7 +420,7 @@ public class TeeBoxMultiUserUiTest {
 
             // The highlighter + panel must track the language's builtin catalog: the spec v0.10.0
             // Results builtins (FAIL/UNWRAP/OK/ERR/IS_RESULT) and the TeeBox host builtins
-            // (STREAM_FILE/THUMBNAIL) are both highlighted and documented in the panel.
+            // (SHELL_HOST/STREAM_FILE/THUMBNAIL) are both highlighted and documented in the panel.
             Assert.assertTrue("Results builtins in the highlighter regex",
                     html.contains("FAIL|UNWRAP|OK|ERR|IS_RESULT"));
             Assert.assertTrue("TeeBox host builtins in the highlighter regex",
@@ -552,6 +554,14 @@ public class TeeBoxMultiUserUiTest {
             Assert.assertTrue("TeeBox host builtins in the injected known set",
                     knownList.contains("'STREAM_FILE'") && knownList.contains("'THUMBNAIL'"));
             Assert.assertTrue("engine builtins in the injected known set", knownList.contains("'SHELL'"));
+            // Every function a run can call is highlighted and has an entry in the panel, and no other.
+            String known = String.join(" ", names("'([A-Z_]+)'", knownList));
+            Assert.assertTrue("SHELL_HOST in the injected known set", known.contains(" SHELL_HOST "));
+            String highlighted = String.join("|", names("builtins \\+?= '([A-Z_|]+)'", html));
+            Assert.assertEquals("functions highlighted", known,
+                    String.join(" ", names("([A-Z_]+)", highlighted)));
+            Assert.assertEquals("functions documented", known,
+                    String.join(" ", names("\\{ name: '([A-Z_]+)', sig: ", html)));
             Assert.assertTrue("engine 0.32.0 WORDS in the injected known set", knownList.contains("'WORDS'"));
             Assert.assertTrue("engine 0.35.0 FILE_LINES in the injected known set",
                     knownList.contains("'FILE_LINES'"));
@@ -1362,6 +1372,13 @@ public class TeeBoxMultiUserUiTest {
 
     private void assertForbidden(String what, int code) {
         Assert.assertEquals(what + ": expected 403", HttpURLConnection.HTTP_FORBIDDEN, code);
+    }
+
+    /** What group 1 of {@code regex} matched in {@code text}, sorted, each once. */
+    private static TreeSet<String> names(String regex, String text) {
+        TreeSet<String> found = new TreeSet<>();
+        for (Matcher m = Pattern.compile(regex).matcher(text); m.find(); ) found.add(m.group(1));
+        return found;
     }
 
     private static String enc(String s) throws IOException {
