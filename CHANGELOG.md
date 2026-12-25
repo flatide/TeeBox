@@ -2,7 +2,10 @@
 
 All notable changes to TeeBox are documented here.
 
-## Unreleased
+## 1.59.0
+
+**500 Java tests and 82 admin UI script tests passed. Three process group tests require
+`setsid` and were skipped. Packaged with propertee2 0.63.0 at `588c1531e2c4`.**
 
 - **Behavior change: a loop goes over a copy of its array or object, made when it starts** (spec
   v0.48.0, from the engine). A script whose loop changed something inside an element still to come,
